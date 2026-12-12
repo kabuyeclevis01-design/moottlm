@@ -542,7 +542,7 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
         // The browser-speech fallback has no streaming equivalent, so collect
         // the stream before handing it over.
         if (!head) {
-          await speakFallback(typeof text === "string" ? text : await collect(text), signal);
+          await speakFallback(typeof text === "string" ? text : await collect(text), signal, options?.voice);
           return;
         }
         let spokenText = typeof text === "string" ? text : "";
@@ -572,7 +572,7 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
           if (signal.aborted) return;
           console.warn("Judge speech synthesis failed:", err);
           if (!spoke) {
-            if (spokenText.trim()) await speakFallback(spokenText, signal);
+            if (spokenText.trim()) await speakFallback(spokenText, signal, options?.voice);
             return;
           }
         }

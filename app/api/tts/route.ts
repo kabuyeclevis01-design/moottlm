@@ -11,9 +11,9 @@ export const dynamic = "force-dynamic";
 const CODA_VOICES = new Set(["marlu", "astra", "godfrey", "orion", "belle", "baobab", "frost", "lintel"]);
 const ARCANA_VOICES = new Set(["moyo_david"]);
 
-async function synthesizeRespondent(text: string, apiKey: string, signal: AbortSignal) {
+async function synthesizeRespondent(text: string, apiKey: string, baseUrl: string, signal: AbortSignal) {
   const res = await fetch(
-    "https://generativelanguage.googleapis.com/v1beta/interactions",
+    `${baseUrl.replace(/\/+$/, "").replace(/\/v1beta$/, "")}/v1beta/interactions`,
     {
       method: "POST",
       headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
@@ -75,12 +75,14 @@ export async function POST(req: NextRequest) {
   }
 
   if (body.voice === RESPONDENT_VOICE) {
-    const geminiKey = process.env.GEMINI_API_KEY;
+    const directKey = process.env.GEMINI_TTS_API_KEY;
+    const geminiKey = directKey || process.env.GEMINI_API_KEY;
+    const gateway = directKey ? undefined : process.env.GOOGLE_GEMINI_BASE_URL;
     if (!geminiKey) {
       return NextResponse.json({ error: "Respondent voice unavailable" }, { status: 501 });
     }
     try {
-      return await synthesizeRespondent(body.text, geminiKey, req.signal);
+      return await synthesizeRespondent(body.text, geminiKey, gateway || "https://generativelanguage.googleapis.com", req.signal);
     } catch (err) {
       console.warn("[TTS API] Respondent synthesis failed:", err);
       return NextResponse.json({ error: "Respondent voice unavailable" }, { status: 502 });
@@ -113,6 +115,7 @@ export async function POST(req: NextRequest) {
   try {
     const res = await fetch("https://users.rime.ai/v1/rime-tts", {
       method: "POST",
+      signal: AbortSignal.any([req.signal, AbortSignal.timeout(9_000)]),
       headers: {
         Authorization: `Bearer ${token}`,
         "Content-Type": "application/json",

@@ -41,6 +41,8 @@ type Pending = {
  */
 let useRemoteTTS = true;
 let useRemoteRespondentTTS = true;
+const WORKER_START_TIMEOUT_MS = 8_000;
+const WORKER_SPEECH_TIMEOUT_MS = 12_000;
 
 /** A shared OfflineAudioContext is fine — we only use it for decodeAudioData. */
 let decodeCtx: OfflineAudioContext | null = null;
@@ -62,6 +64,7 @@ async function speakOneRemote(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text, voice }),
+    signal: AbortSignal.timeout(voice === RESPONDENT_VOICE ? 28_000 : 10_000),
   });
 
   if (res.status === 501) {
@@ -87,11 +90,21 @@ async function speakOneRemote(
 // ── Local WASM worker path (fallback) ───────────────────────────────────────
 
 let worker: Worker | null = null;
+let workerFailure: Error | null = null;
 let readyPromise: Promise<void> | null = null;
 let nextId = 1;
 const pending = new Map<number, Pending>();
 
+function failWorker(err: Error) {
+  workerFailure = err;
+  worker?.terminate();
+  worker = null;
+  for (const request of pending.values()) request.reject(err);
+  pending.clear();
+}
+
 function getWorker(): Worker {
+  if (workerFailure) throw workerFailure;
   if (worker) return worker;
   worker = new Worker(new URL("./tts.worker.ts", import.meta.url));
   worker.addEventListener("message", (e: MessageEvent<TtsResponse>) => {
@@ -99,20 +112,10 @@ function getWorker(): Worker {
     if (msg.type === "audio") {
       pending.get(msg.id)?.resolve(msg);
       pending.delete(msg.id);
-    } else if (msg.type === "error") {
-      if (msg.id !== undefined) {
-        pending.get(msg.id)?.reject(new Error(msg.message));
-        pending.delete(msg.id);
-      } else {
-        // A load failure has no request id — fail everything waiting.
-        for (const p of pending.values()) p.reject(new Error(msg.message));
-        pending.clear();
-      }
+    } else if (msg.type === "error" && msg.id !== undefined) {
+      pending.get(msg.id)?.reject(new Error(msg.message));
+      pending.delete(msg.id);
     }
-  });
-  worker.addEventListener("error", (e) => {
-    for (const p of pending.values()) p.reject(new Error(e.message || "TTS worker failed"));
-    pending.clear();
   });
   return worker;
 }
@@ -120,38 +123,50 @@ function getWorker(): Worker {
 function speakOneLocal(text: string, voice?: string) {
   const w = getWorker();
   const id = nextId++;
-  return new Promise<{ text: string; audio: Float32Array; sampleRate: number }>(
-    (resolve, reject) => {
-      pending.set(id, { resolve, reject });
+  return new Promise<{ text: string; audio: Float32Array; sampleRate: number }>((resolve, reject) => {
+    const timeout = setTimeout(() => failWorker(new Error("Local speech synthesis timed out")), WORKER_SPEECH_TIMEOUT_MS);
+    pending.set(id, {
+      resolve: (clip) => { clearTimeout(timeout); resolve(clip); },
+      reject: (err) => { clearTimeout(timeout); reject(err); },
+    });
+    try {
       w.postMessage({ type: "speak", id, text, voice });
+    } catch (err) {
+      failWorker(err instanceof Error ? err : new Error(String(err)));
     }
-  );
+  });
 }
 
-/**
- * Preload the local WASM worker. Only invoked when we actually need the
- * fallback — if remote TTS is working we never touch the worker at all.
- */
 function preloadWorker(voice?: string): Promise<void> {
   if (!readyPromise) {
     readyPromise = new Promise<void>((resolve, reject) => {
-      let w: Worker;
-      try {
-        w = getWorker();
-      } catch (err) {
-        return reject(err instanceof Error ? err : new Error(String(err)));
-      }
-      const onMessage = (e: MessageEvent<TtsResponse>) => {
-        if (e.data.type === "ready") {
-          w.removeEventListener("message", onMessage);
+      const w = getWorker();
+      const loaded = () => {
+        clearTimeout(timeout);
+        w.removeEventListener("message", onMessage);
+      };
+      const fail = (err: Error) => {
+        loaded();
+        failWorker(err);
+        reject(err);
+      };
+      const onMessage = (event: MessageEvent<TtsResponse>) => {
+        const msg = event.data;
+        if (msg.type === "ready") {
+          loaded();
           resolve();
-        } else if (e.data.type === "error" && e.data.id === undefined) {
-          w.removeEventListener("message", onMessage);
-          reject(new Error(e.data.message));
+        } else if (msg.type === "error" && msg.id === undefined) {
+          fail(new Error(msg.message));
         }
       };
+      const timeout = setTimeout(() => fail(new Error("Local speech worker did not start")), WORKER_START_TIMEOUT_MS);
       w.addEventListener("message", onMessage);
-      w.postMessage({ type: "init", voice });
+      w.addEventListener("error", (event) => fail(new Error(event.message || "Local speech worker failed")), { once: true });
+      try {
+        w.postMessage({ type: "init", voice });
+      } catch (err) {
+        fail(err instanceof Error ? err : new Error(String(err)));
+      }
     });
   }
   return readyPromise;
@@ -401,26 +416,56 @@ export async function synthesize(text: string, voice?: string): Promise<SpeechFo
   return toSpeech(clip.text, clip.audio, clip.sampleRate);
 }
 
-// Fallback when Kokoro can't load (no worker support, no WASM, offline): plain
-// browser speech synthesis — audible but without lip-sync.
-export function speakFallback(text: string, signal: AbortSignal): Promise<void> {
+// Browser speech keeps a hearing audible when the audio providers are unavailable.
+export function speakFallback(text: string, signal: AbortSignal, voice?: string): Promise<boolean> {
   return new Promise((resolve) => {
-    if (signal.aborted) return resolve();
+    if (signal.aborted || typeof speechSynthesis === "undefined" || typeof SpeechSynthesisUtterance === "undefined") {
+      return resolve(false);
+    }
     const u = new SpeechSynthesisUtterance(normalizeSpokenNumerals(text));
-    u.rate = 0.95;
-    const finish = () => {
+    if (voice === RESPONDENT_VOICE) {
+      const ugandanVoice = speechSynthesis.getVoices().find((candidate) => /^en[-_]ug$/i.test(candidate.lang));
+      if (!ugandanVoice) return resolve(false);
+      u.voice = ugandanVoice;
+    }
+    u.lang = u.voice?.lang ?? "en-GB";
+    u.rate = voice === "godfrey" ? 0.9 : 0.95;
+    u.pitch = voice === "frost" ? 0.85 : 1;
+    const finish = (played: boolean) => {
+      clearTimeout(startTimeout);
+      clearTimeout(endTimeout);
       signal.removeEventListener("abort", stop);
-      resolve();
+      u.onstart = u.onend = u.onerror = null;
+      resolve(played);
     };
     const stop = () => {
+      finish(false);
       speechSynthesis.cancel();
-      finish();
     };
-    u.onend = finish;
-    u.onerror = finish;
+    const startTimeout = setTimeout(stop, 3_000);
+    const endTimeout = setTimeout(stop, Math.min(180_000, 5_000 + text.trim().split(/\s+/).length * 700));
+    u.onstart = () => clearTimeout(startTimeout);
+    u.onend = () => finish(true);
+    u.onerror = () => finish(false);
     signal.addEventListener("abort", stop, { once: true });
-    speechSynthesis.speak(u);
+    try { speechSynthesis.speak(u); } catch { finish(false); }
   });
+}
+
+export async function speakAloud(text: string, voice: string, signal: AbortSignal): Promise<boolean> {
+  let played = false;
+  if (signal.aborted) return false;
+  try {
+    for await (const speech of synthesizeStream(text, voice)) {
+      if (signal.aborted) return played;
+      await playSpeech(speech);
+      played = true;
+    }
+  } catch (err) {
+    logRemote(`[TTS] Could not play synthesized speech: ${err}`);
+  }
+  // Keep a partially delivered turn on the record without replaying it in a second voice.
+  return played || speakFallback(text, signal, voice);
 }
 
 let sharedCtx: AudioContext | null = null;
@@ -452,7 +497,8 @@ export function playSpeech(speech: SpeechForLipsync, speed = 1): Promise<void> {
   return new Promise((resolve, reject) => {
     try {
       unlockAudio();
-      const ctx = sharedCtx!;
+      const ctx = sharedCtx;
+      if (ctx?.state !== "running") throw new Error("Browser audio playback is suspended");
       logRemote(`[TTS] Playing audio, state: ${ctx.state}, duration: ${speech.audio.duration}s, speed: ${speed}x`);
       const source = ctx.createBufferSource();
       source.buffer = speech.audio;

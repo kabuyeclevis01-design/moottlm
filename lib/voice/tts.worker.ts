@@ -66,6 +66,17 @@ export type TtsResponse =
   | { type: "error"; id?: number; message: string };
 
 const DEFAULT_VOICE = "bm_george"; // British male — judge-appropriate
+type KokoroVoice = keyof KokoroTTS["voices"];
+const LOCAL_VOICES: Record<string, KokoroVoice> = {
+  astra: "bf_alice",
+  baobab: "bm_lewis",
+  belle: "bf_isabella",
+  frost: "bm_george",
+  godfrey: "bm_daniel",
+  lintel: "bf_emma",
+  marlu: "am_michael",
+  orion: "bm_fable",
+};
 
 let ttsPromise: Promise<KokoroTTS> | null = null;
 
@@ -98,8 +109,11 @@ self.addEventListener("message", async (event: MessageEvent<TtsRequest>) => {
     }
     if (msg.type === "speak") {
       const tts = await load();
-      const voice = msg.voice || DEFAULT_VOICE;
-      const raw = await tts.generate(msg.text, { voice: voice as any });
+      const requested = msg.voice;
+      const voice = requested && Object.hasOwn(tts.voices, requested)
+        ? requested as KokoroVoice
+        : (requested && LOCAL_VOICES[requested]) || DEFAULT_VOICE;
+      const raw = await tts.generate(msg.text, { voice });
       const audio = raw.audio as Float32Array;
       // Transfer the buffer rather than copying it — these are hundreds of
       // kilobytes per sentence and the worker has no further use for them.

@@ -18,7 +18,7 @@ import { MobileSessionNav, type MobileSessionTab } from "./MobileSessionNav";
 import { previousMoot, saveSession } from "@/lib/history";
 import { newId } from "@/lib/ids";
 import type { Authority } from "@/lib/coach/types";
-import { abortAllSpeech, playSpeech, prefetchSpeech, synthesizeStream, unlockAudio } from "@/lib/voice/tts";
+import { abortAllSpeech, prefetchSpeech, speakAloud, unlockAudio } from "@/lib/voice/tts";
 import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
 
 /**
@@ -70,6 +70,7 @@ const MAX_TURNS = 28;
  * speaker.
  */
 const TURN_GAP_MS = 3000;
+const AUDIO_UNAVAILABLE = "Audio is unavailable for this turn. The hearing continues in the transcript.";
 
 const OPENING_RUN: BenchSpeaker[] = [
   "first", "judge", "first", "judge", "second", "judge", "second", "judge",
@@ -103,7 +104,8 @@ async function fetchTurn(opts: {
   turnTo?: { side: PartyRole; opening?: boolean };
   holdOpposing?: boolean;
 }): Promise<TurnResult | null> {
-  const { speaker, sectorId, difficulty, problem, transcript, scope, signal, phase, turnTo, holdOpposing } = opts;
+  const { speaker, sectorId, difficulty, problem, transcript, scope, phase, turnTo, holdOpposing } = opts;
+  const signal = AbortSignal.any([opts.signal, AbortSignal.timeout(45_000)]);
   try {
     if (speaker === "judge") {
       const res = await fetch("/api/judge", {
@@ -320,9 +322,10 @@ export function SimulationSession({
       await judgeRef.current?.say(text, { voice: VOICES.judge });
       return;
     }
-    for await (const speech of synthesizeStream(text, VOICES[speaker])) {
-      if (!runningRef.current) return;
-      await playSpeech(speech);
+    const signal = ctlRef.current?.signal;
+    if (!signal || signal.aborted) return;
+    if (!await speakAloud(text, VOICES[speaker], signal) && !signal.aborted) {
+      setNotice((current) => current || AUDIO_UNAVAILABLE);
     }
   }, []);
 
@@ -349,17 +352,6 @@ export function SimulationSession({
     const roles = proceedingFor(problem).roles;
     const openingLine = `All rise. The ${hearingBody(problem)} is in session.`;
     const closingLine = "All rise. This session is adjourned.";
-
-    // The clerk brings the court to order in godfrey's voice — heard, not
-    // merely shown — and only then does the record begin.
-    setClerkLine(openingLine);
-    try {
-      await speak("clerk", openingLine);
-    } catch {
-      // A silent clerk must not stop the sitting from opening.
-    }
-    setClerkLine(null);
-    if (!runningRef.current) return;
 
     let fails = 0;
     let retried = false;
@@ -410,6 +402,21 @@ export function SimulationSession({
       return { speaker, phase, turnTo, holdOpposing };
     };
 
+    const openingTurn = planTurn(-1, 0)!;
+    pendingTurn = {
+      closing: -1,
+      mainStep: 0,
+      result: fetchTurn({ ...openingTurn, sectorId, difficulty, problem, transcript: [], scope: sessionId, signal: ctl.signal }),
+    };
+    setClerkLine(openingLine);
+    try {
+      await speak("clerk", openingLine);
+    } catch (err) {
+      console.warn("Clerk audio failed:", err);
+    }
+    setClerkLine(null);
+    if (!runningRef.current) return;
+
     for (
       let turn = 0;
       turn < MAX_TURNS + closingPlan.length && runningRef.current;
@@ -433,10 +440,10 @@ export function SimulationSession({
       const { speaker, phase } = plan;
       setCurrentSpeaker(speaker);
       setSubtitle("");
+      setNotice((current) => current === AUDIO_UNAVAILABLE ? "" : current);
 
       // Consume the turn fetched during the previous speech when it still
-      // matches this step; otherwise ask now. Scripted beats never touch the
-      // model.
+      // matches this step; otherwise ask now.
       let fetched: Promise<TurnResult | null>;
       if (
         pendingTurn &&

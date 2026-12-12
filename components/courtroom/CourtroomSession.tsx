@@ -13,7 +13,7 @@ import { detectCaseMentions } from "@/lib/kb/case-mentions";
 import { CaseConfirmBar } from "./CaseConfirmBar";
 import { getSector } from "@/lib/sectors";
 import { previousMoot, saveSession } from "@/lib/history";
-import { synthesize, playSpeech, unlockAudio, abortAllSpeech } from "@/lib/voice/tts";
+import { speakAloud, unlockAudio, abortAllSpeech } from "@/lib/voice/tts";
 import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
 import { opposingRole, proceedingFor, type MootProblem } from "@/lib/moot";
 
@@ -345,8 +345,7 @@ export function CourtroomSession({
         try {
           setStatus("counsel-speaking", `Counsel for the ${opposingRole(currentProblem)} submits`);
           setStreamingReply(data.submission);
-          const speech = await synthesize(data.submission, voice);
-          if (!controller.signal.aborted) await playSpeech(speech);
+          await speakAloud(data.submission, voice, controller.signal);
         } catch {
         } finally {
           setStreamingReply("");
