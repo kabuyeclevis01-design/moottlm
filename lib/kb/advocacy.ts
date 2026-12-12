@@ -1,0 +1,107 @@
+import { CURATED_CASES, mootReferenceCase, rankTortAuthorities } from "./curated";
+import { authoritiesNamedIn, nameKey } from "./cited";
+import { embed } from "@/lib/rag/embeddings";
+import { retrieve, type LegalChunk } from "@/lib/rag/store";
+import { chat, type ChatMessage, type ChatOptions } from "@/lib/llm/provider";
+import type { Authority } from "@/lib/coach/types";
+import type { CounselPhase } from "@/lib/llm/judge";
+
+export async function advocacyBundle(query: string, sectorId: string, scope: string | null, referenceId?: string): Promise<LegalChunk[]> {
+  const curatedCases = sectorId === "tort"
+    ? rankTortAuthorities(query, { sectorId, sources: ["case"], k: 6 })
+    : CURATED_CASES.filter((entry) => entry.sectors.includes(sectorId));
+  const curatedStatutes = sectorId === "tort"
+    ? rankTortAuthorities(query, { sectorId, sources: ["statute"], k: 2 })
+    : [];
+
+  let cases: LegalChunk[] = [];
+  let general: LegalChunk[] = [];
+  if (query) {
+    try {
+      const [vector] = await embed([query]);
+      const options = { sectorId, scope, includeUnverified: false, queryVector: new Float32Array(vector) };
+      const [caseResult, generalResult] = await Promise.allSettled([
+        retrieve(query, { ...options, sources: ["case"], k: 6, expand: false }),
+        retrieve(query, { ...options, k: 6 }),
+      ]);
+      if (caseResult.status === "fulfilled") cases = caseResult.value;
+      if (generalResult.status === "fulfilled") general = generalResult.value;
+    } catch (err) {
+      console.warn("Advocacy retrieval unavailable, using curated authorities:", err);
+    }
+  }
+
+  const seen = new Set<string>();
+  const distinct = (chunks: LegalChunk[]) => chunks.filter((entry) => {
+    const key = nameKey(entry.source === "case" ? entry.title : entry.ref);
+    if (entry.verified === false || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  const reference = mootReferenceCase(referenceId);
+  const caseBundle = distinct([
+    ...(reference ? [reference] : []),
+    ...curatedCases.slice(0, sectorId === "tort" ? 4 : 2),
+    ...cases,
+    ...curatedCases,
+    ...general.filter((entry) => entry.source === "case"),
+  ]).slice(0, 6);
+  const provisions = distinct([...curatedStatutes, ...general.filter((entry) => entry.source !== "case")]).slice(0, 4);
+  return [...caseBundle, ...provisions];
+}
+
+export const CASE_SUBMISSION_RULE = [
+  "Lead a substantive argument with an on-point verified judgment from the supplied bundle. Give its case name and neutral or report citation on first use, explain the rule or holding, then apply it to a specific fact.",
+  "In an opening, aim for a judgment on each of the two live issues. In a rebuttal, pair judgments where that helps you distinguish the other side's authority. Cite a statute alongside a judgment when it governs the point.",
+  "Prefer Ugandan appellate authority, then relevant local cases. Identify foreign judgments as persuasive. Cite only authorities that genuinely support the point and copy their names, report references and section numbers from the bundle.",
+  "If the bundle has no relevant judgment, use a supplied provision or a legal principle. Never supply a guessed case, holding, or section number.",
+].join(" ");
+
+function casesCited(text: string, bundle: Authority[]): Authority[] {
+  const normal = ` ${nameKey(text)} `;
+  return bundle.filter((entry) => {
+    if (entry.source !== "case" || entry.verified === false) return false;
+    const neutral = entry.ref.match(/\b\d{4}\]?\s+(?:UG[A-Z]+|UKSC|UKHL)\s+\d+\b/i)?.[0];
+    return normal.includes(` ${nameKey(entry.title)} `) ||
+      Boolean(neutral && normal.includes(` ${nameKey(neutral)} `));
+  });
+}
+
+export async function submitWithAuthorities(
+  messages: ChatMessage[],
+  bundle: Authority[],
+  scope: string | null,
+  options: ChatOptions,
+  phase?: CounselPhase
+) {
+  let result = await chat(messages, options);
+  let cited = casesCited(result.content, bundle);
+  const target = Math.min(phase === "opening" ? 2 : 1, bundle.filter((entry) => entry.source === "case").length);
+  if (phase !== "closing-prayers" && !options.signal?.aborted && cited.length < target) {
+    try {
+      const revision = await chat([
+        ...messages,
+        { role: "assistant", content: result.content },
+        { role: "user", content: `Revise that submission within the same word limit. Use ${target === 2 ? "a distinct judgment for each live issue" : "an on-point judgment"} if the bundle supports it. Give the exact case name and citation, explain the rule, and apply it to these facts. Keep the sound argument if there is no additional judgment that genuinely fits.` },
+      ], { ...options, temperature: 0.3, timeoutMs: 8_000 });
+      const revisedCitations = casesCited(revision.content, bundle);
+      if (revisedCitations.length > cited.length) {
+        result = revision;
+        cited = revisedCitations;
+      }
+    } catch {
+      // A failed revision must not discard a completed submission.
+    }
+  }
+
+  const submission = result.content.trim();
+  const named = authoritiesNamedIn(submission, bundle, scope);
+  const seen = new Set<string>();
+  const authorities = [...[...cited, ...named].map((entry) => ({ ...entry, cited: true })), ...bundle].filter((entry) => {
+    const key = nameKey(entry.source === "case" ? entry.title : entry.ref);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { submission, authorities, provider: result.provider };
+}

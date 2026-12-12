@@ -1,0 +1,514 @@
+[
+  {
+    "id": "tort-masembe",
+    "source": "case",
+    "title": "Milly Masembe v Sugar Corporation and Another",
+    "citation": "[2000] UGSC 44",
+    "court": "Supreme Court of Uganda",
+    "topics": [
+      "road traffic",
+      "contributory negligence",
+      "apportionment",
+      "stationary vehicle",
+      "warning",
+      "collision"
+    ],
+    "summary": "In a collision involving a stationary obstruction and an approaching taxi, the Supreme Court considered the precautions reasonably open to each driver, the evidence of where the obstruction stood, and how fault should be apportioned. The appeal also illustrates the treatment of trial findings and proof of damages.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ugsc/2000/44/eng@2000-07-07"
+  },
+  {
+    "id": "tort-muwonge",
+    "source": "case",
+    "title": "Muwonge v Attorney General of Uganda",
+    "citation": "[1967] EA 17",
+    "court": "Court of Appeal for Eastern Africa",
+    "topics": [
+      "vicarious liability",
+      "course of employment",
+      "unauthorised act",
+      "police",
+      "state liability"
+    ],
+    "summary": "An employer may answer for an employee's unauthorised or wrongful way of carrying out assigned work. The court treated a police officer's use of a firearm in the course of his duties as attributable to the Government, distinguishing conduct undertaken solely for the employee's own purposes.",
+    "url": "https://portalkc.iuiu.ac.ug/digitallib/mobile/content/LAW%20LIBRARY/East%20African%20Law%20reports/%5B1967%5D%20East%20Africa%20Law%20Reports.pdf#page=26"
+  },
+  {
+    "id": "tort-nabirye",
+    "source": "case",
+    "title": "Nabirye and Another v Mukasa",
+    "citation": "[2024] UGHC 572",
+    "court": "High Court of Uganda",
+    "topics": [
+      "road traffic",
+      "driver",
+      "vehicle ownership",
+      "vicarious liability",
+      "eyewitness",
+      "police report"
+    ],
+    "summary": "On a motor accident appeal the High Court reconsidered eyewitness and police evidence on the driver and vehicle, and the registered owner's claim to have sold it. It considered the obligation to supply identifying information and held the respondent liable on the evidence before it.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughc/2024/572/eng@2024-05-09"
+  },
+  {
+    "id": "tort-nalwoga",
+    "source": "case",
+    "title": "Juliet Nalwoga v Buzubu Charles and Others",
+    "citation": "[2001] UGHC 20",
+    "court": "High Court of Uganda",
+    "topics": [
+      "road accident",
+      "vehicle ownership",
+      "vicarious liability",
+      "special damages",
+      "personal injury"
+    ],
+    "summary": "After a two-minibus collision, the High Court distinguished evidence of registered ownership from proof that another defendant was the beneficial owner. It considered which driver and owner were liable and distinguished special damages requiring proof from the assessment of general damages for injury.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughc/2001/20/eng@2001-05-09"
+  },
+  {
+    "id": "tort-buyinza",
+    "source": "case",
+    "title": "Buyinza Rajab v World Vision Uganda and Another",
+    "citation": "[2026] UGHC 772",
+    "court": "High Court of Uganda",
+    "topics": [
+      "road accident",
+      "pedestrian",
+      "res ipsa loquitur",
+      "driver",
+      "vicarious liability"
+    ],
+    "summary": "In a pedestrian injury claim the High Court considered the circumstances of the collision and unrebutted evidence when assessing negligence. It separately considered whether the driver was employed by the defendant and acting in the course of employment.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughc/2026/772/eng@2026-05-28"
+  },
+  {
+    "id": "tort-watsemwa",
+    "source": "case",
+    "title": "Watsemwa and Another v Attorney General",
+    "citation": "[2015] UGHCCD 16",
+    "court": "High Court of Uganda",
+    "topics": [
+      "medical negligence",
+      "clinical practice",
+      "professional standard",
+      "childbirth",
+      "causation",
+      "hospital",
+      "state liability"
+    ],
+    "summary": "The High Court addressed the standard of competent medical care, the need to connect the breach to the injury, and government liability for public hospital staff. In assessing disability-related damages it considered the child's permanent injuries and future care needs.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughccd/2015/16/eng@2015-02-20"
+  },
+  {
+    "id": "tort-kabiito",
+    "source": "case",
+    "title": "Kabiito v Attorney General and Two Others",
+    "citation": "[2019] UGHCCD 197",
+    "court": "High Court of Uganda",
+    "topics": [
+      "medical negligence",
+      "blood transfusion",
+      "haemorrhage",
+      "causation",
+      "contributory negligence",
+      "pleadings",
+      "hospital"
+    ],
+    "summary": "Following a patient's death, the High Court held that failure to follow through with a postoperative transfusion fell below reasonable clinical care. The court also refused to entertain an unpleaded allegation of contributory negligence.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughccd/2019/197/eng@2019-10-03"
+  },
+  {
+    "id": "tort-cehurd",
+    "source": "case",
+    "title": "Center for Health Human Rights and Development and Four Others v Nakaseke District Local Administration",
+    "citation": "[2015] UGHCCD 446",
+    "court": "High Court of Uganda",
+    "topics": [
+      "medical negligence",
+      "obstetric emergency",
+      "maternal health",
+      "public hospital",
+      "district",
+      "delay"
+    ],
+    "summary": "The High Court held the district liable following a maternal death after prolonged delay in emergency obstetric care at its hospital. The decision considers the district's responsibility for its staff and the rights implicated by failures of public maternal healthcare.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughccd/2015/446/eng@2015-04-30"
+  },
+  {
+    "id": "tort-wangala",
+    "source": "case",
+    "title": "Wangala v Steel and Tube Industries Limited",
+    "citation": "[2024] UGHCCD 50",
+    "court": "High Court of Uganda",
+    "topics": [
+      "workplace injury",
+      "safe system of work",
+      "machinery",
+      "safety guard",
+      "workers compensation",
+      "employer"
+    ],
+    "summary": "The High Court found an employer negligent for failing to provide a safe system and safe machinery after a worker was seriously injured at a levelling machine. The decision is useful for distinguishing an employer's reasonable safety precautions from a bare assertion that the machine had previously been used without injury.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughccd/2024/50/eng@2024-04-11"
+  },
+  {
+    "id": "tort-lutaya",
+    "source": "case",
+    "title": "Justine E.M.N. Lutaya v Stirling Civil Engineering Company Ltd",
+    "citation": "[2003] UGSC 39",
+    "court": "Supreme Court of Uganda",
+    "topics": [
+      "trespass to land",
+      "possession",
+      "lease",
+      "occupation",
+      "right to sue"
+    ],
+    "summary": "In a trespass action the Supreme Court explained the importance of possession and the right to immediate possession. It considered when a person in possession may sue a third-party trespasser and when title becomes relevant to showing a better right to possession.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ugsc/2003/39/eng@2003-11-10"
+  },
+  {
+    "id": "tort-yiga",
+    "source": "case",
+    "title": "Yiga Leonard v Kakwaya Siras",
+    "citation": "[2026] UGHC 495",
+    "court": "High Court of Uganda",
+    "topics": [
+      "assault",
+      "battery",
+      "intentional tort",
+      "limitation",
+      "criminal compensation"
+    ],
+    "summary": "On a preliminary objection the High Court characterised the pleaded assault as an intentional tort subject to the general tort limitation period. It also held that an award of compensation in criminal proceedings did not itself bar a civil claim.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughc/2026/495/eng@2026-05-11"
+  },
+  {
+    "id": "tort-mpala",
+    "source": "case",
+    "title": "Mpala and Two Others v Attorney General",
+    "citation": "[2019] UGHCCD 102",
+    "court": "High Court of Uganda",
+    "topics": [
+      "malicious prosecution",
+      "reasonable and probable cause",
+      "malice",
+      "false imprisonment",
+      "termination"
+    ],
+    "summary": "Applying Mbowa v East Mengo District Administration, the High Court examined who set the prosecution in motion, reasonable and probable cause, improper purpose, and termination in the claimant's favour. The elements must be proved together.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughccd/2019/102/eng@2019-04-03"
+  },
+  {
+    "id": "tort-mwesigwa",
+    "source": "case",
+    "title": "Mwesigwa v Attorney General",
+    "citation": "[2022] UGHCCD 76",
+    "court": "High Court of Uganda",
+    "topics": [
+      "malicious prosecution",
+      "acquittal",
+      "reasonable and probable cause",
+      "false imprisonment"
+    ],
+    "summary": "The High Court applied the elements of malicious prosecution and explained that a criminal acquittal alone does not establish the tort. Lack of reasonable and probable cause and malice require separate proof.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughccd/2022/76/eng@2022-04-26"
+  },
+  {
+    "id": "tort-robinson",
+    "source": "case",
+    "title": "Robinson v Chief Constable of West Yorkshire Police",
+    "citation": "[2018] UKSC 4",
+    "court": "UK Supreme Court (persuasive in Uganda)",
+    "topics": [
+      "duty of care",
+      "public authority",
+      "police",
+      "omissions",
+      "positive acts",
+      "foreseeability"
+    ],
+    "summary": "The UK Supreme Court applied ordinary negligence principles to injury the police caused while making an arrest. It distinguished causing foreseeable injury by positive conduct from failing to protect someone against harm from a third party, and cautioned against treating Caparo as a universal test.",
+    "url": "https://www.supremecourt.uk/cases/uksc-2016-0082"
+  },
+  {
+    "id": "tort-gakumba",
+    "source": "case",
+    "title": "Gakumba v Mandela National Stadium Limited",
+    "citation": "[2020] UGHCCD 203",
+    "court": "High Court of Uganda",
+    "topics": [
+      "occupiers liability",
+      "premises safety",
+      "visitor",
+      "manhole",
+      "warning signs",
+      "dangerous condition"
+    ],
+    "summary": "The High Court held that the operator owed an invited wedding guest reasonable care when she used the parking area. An uncovered manhole, poor lighting and lack of warning supported the finding of breach.",
+    "url": "https://media.ulii.org/media/judgment/84215/source_file/gakumba-v-mandela-national-stadium-limited-2020-ughccd-203-28-september-2020.pdf"
+  },
+  {
+    "id": "tort-kabuuza",
+    "source": "case",
+    "title": "Kabuuza Arthur v First Pharmacy (U) Ltd and Others",
+    "citation": "[2026] UGHCCD 309",
+    "court": "High Court of Uganda",
+    "topics": [
+      "causation",
+      "product liability",
+      "medicine",
+      "medical evidence",
+      "proof of damage",
+      "consumer"
+    ],
+    "summary": "The High Court dismissed the negligence claim over allegedly contaminated medicine. The claimant had taken several medicines and did not produce medical evidence linking the alleged defect to the claimed symptoms, so causation and damage were not established.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughccd/2026/309/eng@2026-09-21"
+  },
+  {
+    "id": "tort-kasekya",
+    "source": "case",
+    "title": "Kasekya Kasaija Sylvan v Attorney General",
+    "citation": "[2009] UGHC 92",
+    "court": "High Court of Uganda",
+    "topics": [
+      "road accident",
+      "collision",
+      "government vehicle",
+      "driver",
+      "personal injury",
+      "vicarious liability"
+    ],
+    "summary": "In an injury action from a traffic collision the High Court considered the circumstances of obstruction, the driver’s conduct, and the separate evidence required to attribute that conduct to the Government.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughc/2009/92/eng@2009-02-02"
+  },
+  {
+    "id": "tort-kasigwa",
+    "source": "case",
+    "title": "Kasigwa v Mubala",
+    "citation": "[2012] UGHC 148",
+    "court": "High Court of Uganda",
+    "topics": [
+      "motor accident",
+      "vehicle ownership",
+      "agency",
+      "vicarious liability",
+      "driver"
+    ],
+    "summary": "The High Court distinguished whether the registered owner personally drove the vehicle from whether the driver acted as the owner’s agent. It considered the owner’s failure to identify the driver in the circumstances of that appeal.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughc/2012/148/eng@2012-07-30"
+  },
+  {
+    "id": "tort-donoghue",
+    "source": "case",
+    "title": "Donoghue v Stevenson",
+    "citation": "[1932] AC 562",
+    "court": "House of Lords (persuasive in Uganda)",
+    "topics": [
+      "duty of care",
+      "product liability",
+      "manufacturer",
+      "consumer",
+      "foreseeability",
+      "proximity"
+    ],
+    "summary": "The House of Lords held that the pleaded facts could establish a manufacturer’s duty of care to the ultimate consumer despite the lack of a contract. The question was whether the claim could proceed on the allegations.",
+    "url": "https://www.scottishlawreports.org.uk/resources/donoghue-v-stevenson/case-report/"
+  },
+  {
+    "id": "tort-montgomery",
+    "source": "case",
+    "title": "Montgomery v Lanarkshire Health Board",
+    "citation": "[2015] UKSC 11",
+    "court": "UK Supreme Court (persuasive in Uganda)",
+    "topics": [
+      "informed consent",
+      "material risk",
+      "medical negligence",
+      "alternative treatment",
+      "clinical disclosure"
+    ],
+    "summary": "The UK Supreme Court held that clinicians must take reasonable care to inform patients of material risks and reasonable alternatives. Materiality includes what matters to a reasonable person in the patient’s position or what the clinician should know matters to that patient.",
+    "url": "https://www.bailii.org/uk/cases/UKSC/2015/11.html"
+  },
+  {
+    "id": "tort-judicature",
+    "source": "statute",
+    "title": "Judicature Act",
+    "citation": "section 14",
+    "court": "Uganda",
+    "topics": [
+      "common law",
+      "equity",
+      "sources of law",
+      "received law"
+    ],
+    "summary": "Section 14 sets out the law administered by the High Court. Where written law does not extend or apply, it includes common law and equity subject to the statutory conditions and the circumstances of Uganda.",
+    "url": "https://ulii.org/en/akn/ug/act/statute/1996/13/eng@2024-03-01"
+  },
+  {
+    "id": "tort-law-reform",
+    "source": "statute",
+    "title": "Law Reform (Miscellaneous Provisions) Act",
+    "citation": "sections 5, 6, 11, 12 and 13",
+    "court": "Uganda",
+    "topics": [
+      "contributory negligence",
+      "apportionment",
+      "joint tortfeasor",
+      "contribution",
+      "fatal accident",
+      "dependants",
+      "survival"
+    ],
+    "summary": "Sections 5 and 6 address actions for wrongful death and the beneficiaries. Section 11 governs survival of certain causes of action for or against an estate. Section 12 deals with multiple tortfeasors and contribution. Under section 13 a claimant's own fault can reduce recoverable damages to a just and equitable share.",
+    "url": "https://ulii.org/en/akn/ug/act/ord/1953/23/eng@2023-12-31"
+  },
+  {
+    "id": "tort-government-proceedings",
+    "source": "statute",
+    "title": "Government Proceedings Act",
+    "citation": "section 3",
+    "court": "Uganda",
+    "topics": [
+      "government liability",
+      "state liability",
+      "public authority",
+      "vicarious liability",
+      "government servant",
+      "public hospital"
+    ],
+    "summary": "Section 3 sets out the Government's liability in tort, including liability for torts of its servants or agents, subject to the Act's limitations and conditions.",
+    "url": "https://ulii.org/en/akn/ug/act/ord/1958/48/eng@2023-12-31"
+  },
+  {
+    "id": "tort-workers-compensation",
+    "source": "statute",
+    "title": "Workers Compensation Act",
+    "citation": "Act 8 of 2000",
+    "court": "Uganda",
+    "topics": [
+      "workplace injury",
+      "workers compensation",
+      "safe system of work",
+      "employer",
+      "double recovery"
+    ],
+    "summary": "Section 3 governs compensation for injury by accident arising out of and in the course of employment. The Act also governs the relationship between statutory compensation and damages where the facts create an independent legal liability.",
+    "url": "https://ulii.org/en/akn/ug/act/2000/8/eng@2023-12-31"
+  },
+  {
+    "id": "tort-limitation",
+    "source": "statute",
+    "title": "Limitation Act",
+    "citation": "section 3",
+    "court": "Uganda",
+    "topics": [
+      "limitation",
+      "personal injury",
+      "accrual",
+      "time bar",
+      "intentional tort"
+    ],
+    "summary": "Section 3 establishes a general six-year period for tort actions and a three-year period for specified claims for personal injury based on negligence, nuisance or breach of duty. Check accrual, applicable exceptions, and any special limitation statute before applying either period.",
+    "url": "https://ulii.org/en/akn/ug/act/ord/1958/46/eng@2023-12-31"
+  },
+  {
+    "id": "tort-third-party",
+    "source": "statute",
+    "title": "Motor Vehicle Insurance (Third Party Risks) Act",
+    "citation": "section 2",
+    "court": "Uganda",
+    "topics": [
+      "road traffic",
+      "motor vehicle",
+      "insurance",
+      "third party",
+      "pedestrian",
+      "personal injury"
+    ],
+    "summary": "The Act deals with compulsory motor vehicle third-party insurance and the requirements for policies. Analyse coverage and the insurer's obligations separately from proof of the driver or owner's tort liability.",
+    "url": "https://ulii.org/en/akn/ug/act/statute/1988/11/eng@2023-12-31"
+  },
+  {
+    "id": "tort-occupational-safety",
+    "source": "statute",
+    "title": "Occupational Safety and Health Act",
+    "citation": "Act 9 of 2006",
+    "court": "Uganda",
+    "topics": [
+      "workplace injury",
+      "safe system of work",
+      "machinery",
+      "safety guard",
+      "protective equipment",
+      "employer"
+    ],
+    "summary": "The Act imposes workplace health and safety duties. In a negligence problem, identify who controls the equipment or system and explain how the proved breach relates to the injury.",
+    "url": "https://ulii.org/en/akn/ug/act/2006/9/eng@2006-06-08"
+  },
+  {
+    "id": "tort-government-limitation",
+    "source": "statute",
+    "title": "Civil Procedure and Limitation (Miscellaneous Provisions) Act",
+    "citation": "section 3",
+    "court": "Uganda",
+    "topics": [
+      "government liability",
+      "local authority",
+      "limitation",
+      "time bar",
+      "accrual"
+    ],
+    "summary": "Section 3 sets special limitation rules for proceedings against Government and local authorities. Check the defendant’s legal status and the accrual date before applying the ordinary limitation regime.",
+    "url": "https://ulii.org/en/akn/ug/act/1969/20/eng@2023-12-31"
+  },
+  {
+    "id": "tort-bwambale",
+    "source": "case",
+    "title": "Bwambale Mbale and Another v Baluku and Others",
+    "citation": "[2023] UGHC 15",
+    "court": "High Court of Uganda",
+    "topics": [
+      "private nuisance",
+      "land use",
+      "occupation",
+      "ownership",
+      "damages"
+    ],
+    "summary": "On appeal the High Court distinguished title to land from liability for the way land was used. The ownership claim failed, but the court found private nuisance and awarded damages.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughc/2023/15/eng@2023-01-27"
+  },
+  {
+    "id": "tort-valley-view",
+    "source": "case",
+    "title": "Valley View Estates Ltd v Kampala Capital City Authority",
+    "citation": "[2026] UGHCCD 317",
+    "court": "High Court of Uganda",
+    "topics": [
+      "private nuisance",
+      "drainage works",
+      "access to premises",
+      "statutory authority",
+      "mitigation"
+    ],
+    "summary": "A dispute about access during public drainage works required the High Court to consider unreasonable interference with use of land and whether the disruption was an unavoidable consequence of authorised works undertaken with reasonable mitigation.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughccd/2026/317/eng@2026-10-22"
+  },
+  {
+    "id": "tort-traffic",
+    "source": "statute",
+    "title": "Traffic and Road Safety Act, 1998",
+    "citation": "sections 108 and 109 (2023 Revised Edition)",
+    "court": "Uganda",
+    "topics": [
+      "road traffic",
+      "dangerous driving",
+      "careless driving",
+      "pedestrian",
+      "motor vehicle"
+    ],
+    "summary": "These provisions address bodily injury or death caused by dangerous or careless driving. Keep the statutory offences distinct from the civil questions of duty, breach, causation, and contributory fault.",
+    "url": "https://media.ulii.org/media/legislation/18257/source_file/17cdce170d78bb63/1998-15.pdf#page=51"
+  }
+]

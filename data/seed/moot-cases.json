@@ -1,0 +1,123 @@
+[
+  {
+    "id": "moot-dhawota",
+    "title": "Dhawota Nagibu and Others v Anthony Chege and Another",
+    "citation": "[2025] UGEOC 3",
+    "court": "Equal Opportunities Commission Tribunal",
+    "sectors": [
+      "constitutional"
+    ],
+    "summary": "The Tribunal examined workplace nationality discrimination, found insufficient proof of systemic discrimination and ordered remedial measures and monitoring.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ugeoc/2025/3/eng%402025-02-17"
+  },
+  {
+    "id": "moot-buhio",
+    "title": "Buhio Medical Coders Association and Others v Attorney General",
+    "citation": "[2025] UGEOC 1",
+    "court": "Equal Opportunities Commission Tribunal",
+    "sectors": [
+      "constitutional"
+    ],
+    "summary": "The Tribunal considered disparities in pay and access to leadership between public health cadres and directed government action on discriminatory practices.",
+    "url": "https://sheriahub.com/cases/ug/caselaw/buhio-medical-coders-association-and-others-v-attorney-general-eoc-cr-128-of-2023-2025-ugeoc-1-30-july-2025-7b4e54dedd9c6932"
+  },
+  {
+    "id": "moot-lochoro",
+    "title": "Lochoro v Attorney General",
+    "citation": "[2016] UGHRC 33",
+    "court": "Uganda Human Rights Commission Tribunal",
+    "sectors": [
+      "constitutional"
+    ],
+    "summary": "The Tribunal found state agents unlawfully detained and tortured the complainant and awarded compensation.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughrc/2016/33/eng%402016-06-17"
+  },
+  {
+    "id": "moot-kulabako",
+    "title": "Irene Kulabako v Moringa Limited and Two Others",
+    "citation": "[2010] UGHC 229",
+    "court": "High Court of Uganda",
+    "sectors": [
+      "company"
+    ],
+    "summary": "A company cause brought by a shareholder. It provides a factual starting point for disputes about management and shareholder relief.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughc/2010/229/eng%402010-04-01"
+  },
+  {
+    "id": "moot-nakabugo",
+    "title": "Nakabugo Beatrice v Ssemwogerere Godfrey and Others",
+    "citation": "[2025] UGRSB 17",
+    "court": "Registrar of Companies, Uganda Registration Services Bureau",
+    "sectors": [
+      "company"
+    ],
+    "summary": "A petition before the Registrar concerning contested corporate records. It can be used to frame a dispute over who had authority to make a company filing.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ugrsb/2025/17/eng%402025-07-09"
+  },
+  {
+    "id": "moot-bijego",
+    "title": "Bijego Posiano and Another v Tumwesigye Michael",
+    "citation": "[2025] UGHC 780",
+    "court": "High Court of Uganda",
+    "sectors": [
+      "land"
+    ],
+    "summary": "The High Court reviewed a lower court's decision in a dispute over land. It provides a starting point for questions about proving land interests and possession.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughc/2025/780/eng%402025-08-26"
+  },
+  {
+    "id": "moot-sendegeya",
+    "title": "Sendegeya Sam v Registered Trustees of the Province of the Church of Uganda, Muhabura Diocese",
+    "citation": "[2026] UGHC 466",
+    "court": "High Court of Uganda",
+    "sectors": [
+      "land"
+    ],
+    "summary": "A civil appeal concerning land and competing accounts of rights to it. Counsel can explore what testimony and documentary evidence establish about the parties' interests.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughc/2026/466/eng%402026-05-06"
+  },
+  {
+    "id": "moot-kizito",
+    "title": "Kizito and Another v Uganda",
+    "citation": "[2024] UGHCCRD 79",
+    "court": "High Court of Uganda",
+    "sectors": [
+      "criminal"
+    ],
+    "summary": "A criminal appeal that provides a starting point for arguments about sufficiency of the prosecution record and whether a conviction can stand.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughccrd/2024/79/eng%402024-12-18"
+  },
+  {
+    "id": "moot-mumbere",
+    "title": "Mumbere Godwin v Uganda",
+    "citation": "[2026] UGHC 166",
+    "court": "High Court of Uganda",
+    "sectors": [
+      "criminal"
+    ],
+    "summary": "The High Court reviewed a criminal conviction. The judgment can be used to frame submissions on trial proof and the grounds for appellate intervention.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ughc/2026/166/eng%402026-02-26"
+  },
+  {
+    "id": "moot-galiwango",
+    "title": "Galiwango t/a Habriz Auto Supplies v Royal Transit Ltd and Another",
+    "citation": "[2022] UGCommC 11",
+    "court": "High Court of Uganda, Commercial Division",
+    "sectors": [
+      "contract"
+    ],
+    "summary": "A commercial suit arising from an auto supplies dispute. It provides a factual starting point for proving indebtedness and who is liable in a commercial transaction.",
+    "url": "https://media.ulii.org/media/judgment/23429/source_file/galiwango-ta-habriz-auto-supplies-v-royal-transit-ltd-and-anor-2022-ugcommc-11-24-january-2022.pdf"
+  },
+  {
+    "id": "moot-crystal",
+    "title": "Crystal Consult (U) Ltd v MTN Uganda Ltd",
+    "citation": "[2015] UGCommC 133",
+    "court": "High Court of Uganda, Commercial Division",
+    "sectors": [
+      "contract"
+    ],
+    "summary": "A Commercial Division suit between a service provider and a telecommunications company. It provides a starting point for arguments about proved performance and available remedies.",
+    "url": "https://ulii.org/en/akn/ug/judgment/ugcommc/2015/133/eng%402015-11-20"
+  }
+]

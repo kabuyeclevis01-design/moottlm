@@ -1,0 +1,316 @@
+import { hearingBody, opposingRole, proceedingFor, type PartyRole } from "@/lib/moot";
+import { mootReferenceCase } from "@/lib/kb/curated";
+import { NextRequest, NextResponse } from "next/server";
+import { chat, type ChatMessage } from "@/lib/llm/provider";
+import { chatStream } from "@/lib/llm/stream";
+import { retrieve, formatContext } from "@/lib/rag/store";
+import type { Authority } from "@/lib/coach/types";
+import type { Speaker } from "@/lib/store";
+import { loadCitedCases, formatCitedCases, authoritiesNamedIn } from "@/lib/kb/cited";
+import { judgeSystemPrompt, type CourtPhase, type MootProblem, type SessionDifficulty } from "@/lib/llm/judge";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+/** Counsel submissions required before the bench may turn to the other side. */
+const OPPOSING_MIN_TURNS = 2;
+/** Counsel submissions that must pass between one handover and the next. */
+const OPPOSING_COOLDOWN_TURNS = 3;
+
+/**
+ * The final ruling is required to open on a fixed formula. The prompt asks
+ * for it, but models paraphrase under pressure, so repair the buffered reply
+ * here — the record and the spoken ruling then always match.
+ */
+function withRulingOpening(reply: string, bodyName: "court" | "tribunal"): string {
+  const opening = `Very well. The ${bodyName} has heard both sides. Now, the determinative issue is`;
+  const text = reply.replace(/\*\*/g, "").trim();
+  if (!text) return text;
+  if (
+    /^very well[.,]?\s+the (?:court|tribunal) has heard both sides[.,]?\s+now[.,]?\s+the determinative issue\b/i.test(
+      text
+    )
+  ) {
+    return text.replace(/the (?:court|tribunal) has heard both sides/i, `The ${bodyName} has heard both sides`);
+  }
+  // Drop whichever fragments of the formula the model did produce, then put
+  // the formula back in one piece so no phrase is repeated.
+  const rest = text
+    .replace(/^very well[.,]?\s*/i, "")
+    .replace(/^the (?:court|tribunal) has heard both sides[.,]?\s*/i, "")
+    .replace(/^now[.,]?\s*/i, "");
+  if (/^the determinative (?:issue|question)\b/i.test(rest)) {
+    return `Very well. The ${bodyName} has heard both sides. Now, ${rest
+      .charAt(0)
+      .toLowerCase()}${rest.slice(1)}`;
+  }
+  return `${opening} this: ${rest}`;
+}
+
+type JudgeRequest = {
+  sectorId: string;
+  difficulty?: SessionDifficulty;
+  problem?: MootProblem;
+  transcript: { speaker: Speaker; text: string }[];
+  /** Session id — scopes retrieval to include this student's own uploads. */
+  scope?: string;
+  /** Authorities counsel has confirmed they rely on. */
+  citedCases?: { documentId: string; verified: boolean }[];
+  /** Watched moot: which side's counsel the bench turns to after this intervention. */
+  turnTo?: { side: PartyRole; opening?: boolean };
+  /** Watched moot: the side on its feet continues — the bench does not hand over. */
+  holdOpposing?: boolean;
+  /** Set during the final stretch of a watched moot (closing submissions). */
+  phase?: CourtPhase;
+};
+
+export async function POST(req: NextRequest) {
+  let body: JudgeRequest;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+  if (!body.sectorId || !Array.isArray(body.transcript)) {
+    return NextResponse.json({ error: "sectorId and transcript required" }, { status: 400 });
+  }
+
+  // Ground the bench in authorities relevant to the dispute itself, not just
+  // counsel's phrasing — anchoring on the problem facts keeps retrieval from
+  // chasing whatever provision counsel's last sentence happened to echo.
+  const lastCounsel = [...body.transcript].reverse().find((t) => t.speaker === "counsel");
+  const query = [
+    body.problem?.facts,
+    body.problem?.issues.join(" "),
+    lastCounsel?.text,
+  ]
+    .filter(Boolean)
+    .join("\n");
+  let context = "";
+  // The bench's authorities are also counsel's bundle — the session panel
+  // renders them. They used to come from the parallel /api/coach call; that
+  // call is gone (coaching moved to the post-session review), and this route
+  // already retrieves them, so it returns them too rather than paying for a
+  // second retrieval.
+  let authorities: Authority[] = [];
+  if (query) {
+    try {
+      const chunks = await retrieve(query, {
+        k: 6,
+        sectorId: body.sectorId,
+        scope: body.scope ?? null,
+      });
+      context = formatContext(chunks);
+      authorities = chunks.map(({ id, source, ref, title, text, url, verified }) => ({
+        id,
+        source,
+        ref,
+        title,
+        text,
+        url,
+        verified: verified !== false,
+      }));
+    } catch (err) {
+      console.warn("RAG retrieval failed, continuing ungrounded:", err);
+    }
+  }
+
+  const reference = mootReferenceCase(body.problem?.reference?.id);
+  if (reference) {
+    context = formatContext([reference]) + context;
+    if (!authorities.some((entry) => entry.id === reference.id)) authorities.unshift(reference);
+  }
+
+  // Cases counsel has expressly put before the court outrank anything cosine
+  // similarity turned up — they are what the argument is actually about.
+  let citedContext = "";
+  if (body.citedCases?.length) {
+    try {
+      const cited = loadCitedCases(body.citedCases.map((c) => c.documentId));
+      if (cited.length) {
+        citedContext = formatCitedCases(cited);
+        // Prepend to the bundle so the panel shows them first too.
+        authorities = [
+          ...cited.map((c) => ({
+            id: c.chunkId,
+            source: "case" as const,
+            ref: c.ref,
+            title: c.caseName,
+            text: c.text,
+            url: c.url,
+            verified: c.verified,
+            cited: true,
+          })),
+          ...authorities.filter((a) => !cited.some((c) => c.chunkId === a.id)),
+        ];
+      }
+    } catch (err) {
+      console.warn("cited-case lookup failed:", err instanceof Error ? err.message : err);
+    }
+  }
+
+  const otherSideLabel = opposingRole(body.problem);
+  const { roles: [first, second] } = proceedingFor(body.problem);
+  const bodyName = hearingBody(body.problem);
+
+  // Whether the bench may turn to the other side, derived from the record
+  // rather than trusted to the model: counsel must have had a real run at the
+  // issue first, and the other side must not have just spoken.
+  const counselTurns = body.transcript.filter((t) => t.speaker === "counsel").length;
+  const sinceOpposing = body.transcript
+    .slice(body.transcript.findLastIndex((t) => t.speaker === "opposing") + 1)
+    .filter((t) => t.speaker === "counsel").length;
+  const hasOpposing = body.transcript.some((t) => t.speaker === "opposing");
+  // A watched moot drives its own order of address: the schedule says when the
+  // bench turns to the other side (and when it must not), overriding the
+  // turn-count heuristics the interactive court uses.
+  // A closing phase never hands back to the other side: the invitations are
+  // addressed by name, and the ruling ends the sitting.
+  const canHearOpposing = body.phase
+    ? false
+    : body.holdOpposing
+      ? false
+      : body.turnTo
+        ? true
+        : counselTurns >= OPPOSING_MIN_TURNS &&
+          (!hasOpposing || sinceOpposing >= OPPOSING_COOLDOWN_TURNS);
+
+  const transcriptMessages: ChatMessage[] = body.transcript.slice(-20).map((t): ChatMessage => {
+    if (t.speaker === "judge") return { role: "assistant", content: t.text };
+    // Opposing counsel is another advocate addressing the bench, so they
+    // are a "user" turn too — labelled, so the court knows which side is
+    // speaking and can put one side's argument to the other.
+    if (t.speaker === "opposing") {
+      return {
+        role: "user",
+        content: `COUNSEL FOR THE ${otherSideLabel.toUpperCase()} SUBMITS: ${t.text}`,
+      };
+    }
+    return { role: "user", content: body.problem ? `COUNSEL FOR THE ${body.problem.side.toUpperCase()} SUBMITS: ${t.text}` : t.text };
+  });
+
+  // The closing instruction sits far back in the system prompt, past twenty
+  // record entries; restating it in the final turn is what the model actually
+  // acts on. Without this the bench happily cross-examines straight through
+  // the invitation it was meant to issue.
+  const closingReminder =
+    body.phase === "closing-invite-first"
+      ? ` (Invite counsel for the ${first} alone to state the orders they seek. Ask no new questions.)`
+      : body.phase === "closing-invite-second"
+        ? ` (The ${first} has closed. Invite counsel for the ${second} to state the orders they seek. Ask no new questions.)`
+        : body.phase === "closing-ruling"
+          ? ` (Deliver the ${bodyName}'s reasoned final decision now. Open with "Very well. The ${bodyName} has heard both sides. Now, the determinative issue is…" Apply the governing authorities to the evidence, address the strongest opposing argument, and make only orders available in this proceeding. End with "The ${bodyName} rises.")`
+          : "";
+  // Same trick for the order of address in a watched moot.
+  const turnHint =
+    body.turnTo
+      ? body.turnTo.opening
+        ? ` (The bench now hears counsel for the ${body.turnTo.side}: invite them, briefly, to make their opening submission — then stop. Do not ask them questions yet.)`
+        : ` (You are turning to counsel for the ${body.turnTo.side}: put the point just made to them and await their answer.)`
+      : body.holdOpposing
+        ? " (The counsel on their feet continues after this — press them further. Do not hand over to the other side yet.)"
+        : "";
+  const finalReminder = closingReminder || turnHint;
+  if (finalReminder && transcriptMessages.length) {
+    const last = transcriptMessages[transcriptMessages.length - 1];
+    transcriptMessages[transcriptMessages.length - 1] = { ...last, content: last.content + finalReminder };
+  }
+
+  const messages: ChatMessage[] = [
+    {
+      role: "system",
+      content: judgeSystemPrompt(body.sectorId, body.problem, canHearOpposing, body.difficulty, body.phase, body.turnTo?.side) + context + citedContext,
+    },
+    ...transcriptMessages,
+  ];
+
+  // The final ruling is a reasoned judgment, not a bench intervention: it
+  // needs room for issue, authority, answer and order, and a steadier hand
+  // than the cut-and-thrust of the hearing.
+  const ruling = body.phase === "closing-ruling";
+  const llmOpts = {
+    temperature: ruling ? 0.3 : 0.8,
+    maxTokens: ruling ? 800 : 200,
+    signal: req.signal,
+  };
+  const start = Date.now();
+
+  // Content negotiation rather than a separate route: the buffered path stays
+  // byte-identical, so disabling streaming client-side is a complete rollback.
+  if (req.headers.get("accept")?.includes("text/event-stream")) {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        const send = (event: Record<string, unknown>) =>
+          controller.enqueue(encoder.encode(`data: ${JSON.stringify(event)}\n\n`));
+        try {
+          // Authorities first: counsel's bundle fills the panel while the
+          // bench is still composing its intervention.
+          send({ type: "authorities", authorities });
+          for await (const ev of chatStream(messages, llmOpts)) {
+            if (ev.type === "meta") send({ type: "meta", provider: ev.provider });
+            else if (ev.type === "delta") send({ type: "delta", text: ev.text });
+            else if (ev.type === "error") send({ type: "error", message: ev.message });
+            else {
+              // The bench may name a case the retrieval bundle did not carry;
+              // send it before the turn closes so the panel can show it.
+              const namedCases = authoritiesNamedIn(
+                ev.content,
+                authorities,
+                body.scope ?? null
+              );
+              if (namedCases.length) {
+                send({ type: "authorities", authorities: namedCases });
+              }
+              const reply = ruling ? withRulingOpening(ev.content, bodyName) : ev.content;
+              send({ type: "done", reply, latencyMs: Date.now() - start });
+            }
+          }
+        } catch (err) {
+          // A client disconnect aborts req.signal; nothing left to report to.
+          if (!req.signal.aborted) {
+            send({
+              type: "error",
+              message: err instanceof Error ? err.message : "LLM call failed",
+            });
+          }
+        } finally {
+          controller.close();
+        }
+      },
+    });
+    return new Response(stream, {
+      headers: {
+        "Content-Type": "text/event-stream; charset=utf-8",
+        "Cache-Control": "no-cache, no-transform",
+        Connection: "keep-alive",
+        // Without this some proxies buffer the whole response, silently
+        // undoing the streaming.
+        "X-Accel-Buffering": "no",
+      },
+    });
+  }
+
+  try {
+    const result = await chat(messages, llmOpts);
+    const reply = ruling ? withRulingOpening(result.content, bodyName) : result.content.trim();
+    // The bench's own reasons name cases too — those are part of the bundle
+    // the student is meant to argue from, not just the ones retrieval found.
+    const namedCases = authoritiesNamedIn(
+      reply,
+      authorities,
+      body.scope ?? null
+    );
+    return NextResponse.json({
+      reply,
+      authorities: [...namedCases, ...authorities],
+      provider: result.provider,
+      latencyMs: Date.now() - start,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "LLM call failed" },
+      { status: 502 }
+    );
+  }
+}

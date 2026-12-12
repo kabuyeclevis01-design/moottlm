@@ -1,0 +1,484 @@
+// TTS for the courtroom. Two backends, tried in order:
+//
+// 1. **Remote** (preferred): POST /api/tts uses Rime for courtroom voices
+//    and Gemini for the British-Ugandan respondent voice.
+//
+// 2. **Local fallback**: In-browser ONNX inference via a Web Worker
+//    (lib/voice/tts.worker.ts). Downloads ~80 MB of model weights and runs
+//    Kokoro-82M on the CPU through WASM. Heavy on RAM but works offline and
+//    without an API key. Activated automatically when the remote API returns
+//    501 (no token) or any network error.
+//
+// Produces audio plus estimated word timings in the shape TalkingHead's
+// speakAudio() expects for lip-sync.
+
+import { normalizeSpokenNumerals } from "@/lib/llm/text";
+import { RESPONDENT_VOICE } from "./respondent";
+
+export type SpeechForLipsync = {
+  text: string;
+  audio: AudioBuffer;
+  words: string[];
+  wtimes: number[];
+  wdurations: number[];
+};
+
+type TtsResponse =
+  | { type: "ready" }
+  | { type: "audio"; id: number; text: string; audio: Float32Array; sampleRate: number }
+  | { type: "error"; id?: number; message: string };
+
+type Pending = {
+  resolve: (v: { text: string; audio: Float32Array; sampleRate: number }) => void;
+  reject: (e: Error) => void;
+};
+
+// ── Remote synthesis ───────────────────────────────────────────────────────
+
+/**
+ * A 501 disables remote synthesis for that set of voices for the session.
+ * Track the respondent separately because it can use a different provider.
+ */
+let useRemoteTTS = true;
+let useRemoteRespondentTTS = true;
+
+/** A shared OfflineAudioContext is fine — we only use it for decodeAudioData. */
+let decodeCtx: OfflineAudioContext | null = null;
+
+function getDecodeCtx(): OfflineAudioContext {
+  if (!decodeCtx) decodeCtx = new OfflineAudioContext(1, 1, 24000);
+  return decodeCtx;
+}
+
+/**
+ * Call the server-side /api/tts route.
+ * Returns the same shape as the worker path so callers don't need to care.
+ */
+async function speakOneRemote(
+  text: string,
+  voice?: string
+): Promise<{ text: string; audio: Float32Array; sampleRate: number }> {
+  const res = await fetch("/api/tts", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ text, voice }),
+  });
+
+  if (res.status === 501) {
+    if (voice === RESPONDENT_VOICE) useRemoteRespondentTTS = false;
+    else useRemoteTTS = false;
+    throw new Error("Remote TTS unavailable");
+  }
+  if (!res.ok) {
+    throw new Error(`Remote TTS error: ${res.status}`);
+  }
+
+  const arrayBuf = await res.arrayBuffer();
+  // Decode the audio bytes the server returned into raw PCM samples.
+  const audioBuffer = await getDecodeCtx().decodeAudioData(arrayBuf.slice(0));
+  const samples = audioBuffer.getChannelData(0);
+  return {
+    text,
+    audio: new Float32Array(samples),
+    sampleRate: audioBuffer.sampleRate,
+  };
+}
+
+// ── Local WASM worker path (fallback) ───────────────────────────────────────
+
+let worker: Worker | null = null;
+let readyPromise: Promise<void> | null = null;
+let nextId = 1;
+const pending = new Map<number, Pending>();
+
+function getWorker(): Worker {
+  if (worker) return worker;
+  worker = new Worker(new URL("./tts.worker.ts", import.meta.url));
+  worker.addEventListener("message", (e: MessageEvent<TtsResponse>) => {
+    const msg = e.data;
+    if (msg.type === "audio") {
+      pending.get(msg.id)?.resolve(msg);
+      pending.delete(msg.id);
+    } else if (msg.type === "error") {
+      if (msg.id !== undefined) {
+        pending.get(msg.id)?.reject(new Error(msg.message));
+        pending.delete(msg.id);
+      } else {
+        // A load failure has no request id — fail everything waiting.
+        for (const p of pending.values()) p.reject(new Error(msg.message));
+        pending.clear();
+      }
+    }
+  });
+  worker.addEventListener("error", (e) => {
+    for (const p of pending.values()) p.reject(new Error(e.message || "TTS worker failed"));
+    pending.clear();
+  });
+  return worker;
+}
+
+function speakOneLocal(text: string, voice?: string) {
+  const w = getWorker();
+  const id = nextId++;
+  return new Promise<{ text: string; audio: Float32Array; sampleRate: number }>(
+    (resolve, reject) => {
+      pending.set(id, { resolve, reject });
+      w.postMessage({ type: "speak", id, text, voice });
+    }
+  );
+}
+
+/**
+ * Preload the local WASM worker. Only invoked when we actually need the
+ * fallback — if remote TTS is working we never touch the worker at all.
+ */
+function preloadWorker(voice?: string): Promise<void> {
+  if (!readyPromise) {
+    readyPromise = new Promise<void>((resolve, reject) => {
+      let w: Worker;
+      try {
+        w = getWorker();
+      } catch (err) {
+        return reject(err instanceof Error ? err : new Error(String(err)));
+      }
+      const onMessage = (e: MessageEvent<TtsResponse>) => {
+        if (e.data.type === "ready") {
+          w.removeEventListener("message", onMessage);
+          resolve();
+        } else if (e.data.type === "error" && e.data.id === undefined) {
+          w.removeEventListener("message", onMessage);
+          reject(new Error(e.data.message));
+        }
+      };
+      w.addEventListener("message", onMessage);
+      w.postMessage({ type: "init", voice });
+    });
+  }
+  return readyPromise;
+}
+
+// ── Unified speak function ──────────────────────────────────────────────────
+
+/**
+ * Try remote first; on any failure, fall back to the local WASM worker.
+ * If remote returns 501 the flag flips and all subsequent calls skip straight
+ * to local without a round-trip.
+ */
+async function speakOne(
+  text: string,
+  voice?: string
+): Promise<{ text: string; audio: Float32Array; sampleRate: number }> {
+  if (voice === RESPONDENT_VOICE) {
+    if (!useRemoteRespondentTTS) throw new Error("Respondent voice unavailable");
+    return speakOneRemote(text, voice);
+  }
+  if (useRemoteTTS) {
+    try {
+      return await speakOneRemote(text, voice);
+    } catch (err) {
+      logRemote(`[TTS] Remote failed, falling back to local: ${err}`);
+      // Fall through to local
+    }
+  }
+  // Local WASM fallback — initialise the worker on first use
+  await preloadWorker(voice);
+  return speakOneLocal(text, voice);
+}
+
+/**
+ * Preload TTS. For the remote path this is a no-op (the API is stateless).
+ * For the local fallback it downloads the ONNX model. We probe the API once
+ * to decide which path we'll use; if remote works, we skip the heavy
+ * worker init entirely.
+ */
+export async function preloadTTS(voice?: string): Promise<void> {
+  if (voice === RESPONDENT_VOICE ? useRemoteRespondentTTS : useRemoteTTS) {
+    try {
+      // Lightweight probe — synthesize a tiny string to confirm the API works.
+      // The result is discarded; we just want to know if 501 comes back.
+      await speakOneRemote(".", voice);
+      logRemote("[TTS] Remote speech synthesis available — skipping local model download");
+      return;
+    } catch {
+      if (voice === RESPONDENT_VOICE) return;
+      // Remote unavailable, fall through to worker init
+      logRemote("[TTS] Remote unavailable, preloading local WASM model…");
+    }
+  }
+  if (voice === RESPONDENT_VOICE) return;
+  return preloadWorker(voice);
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+// Kokoro doesn't emit word timestamps, so distribute the clip duration across
+// words weighted by character count — close enough for viseme animation.
+function estimateTimings(text: string, durationMs: number) {
+  const words = text.split(/\s+/).filter(Boolean);
+  const weights = words.map((w) => w.length + 1);
+  const total = weights.reduce((a, b) => a + b, 0) || 1;
+  const wtimes: number[] = [];
+  const wdurations: number[] = [];
+  let t = 0;
+  for (const w of weights) {
+    const d = (w / total) * durationMs;
+    wtimes.push(t);
+    wdurations.push(d);
+    t += d;
+  }
+  return { words, wtimes, wdurations };
+}
+
+function logRemote(msg: string) {
+  console.log(msg);
+  fetch("/api/log", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ message: msg }) }).catch(() => {});
+}
+
+/** The level every voice is brought to, and the most gain a quiet clip may get. */
+const TARGET_RMS = 0.1;
+const MAX_LEVEL_GAIN = 4;
+
+/**
+ * Bring a clip to the court's common loudness.
+ *
+ * Rime masters its speakers at different levels, and the bench's voice is
+ * quieter than the advocates — unlevelled, the judge sounds distant while
+ * counsel fills the room. RMS-normalising every clip makes the three voices
+ * sit at one volume; the peak cap keeps the boost from clipping.
+ */
+function levelSamples(samples: Float32Array): { rms: number; gain: number } {
+  let sumSq = 0;
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) {
+    const s = samples[i];
+    sumSq += s * s;
+    const a = Math.abs(s);
+    if (a > peak) peak = a;
+  }
+  const rms = Math.sqrt(sumSq / (samples.length || 1));
+  if (rms < 1e-5) return { rms, gain: 1 };
+
+  let gain = Math.min(MAX_LEVEL_GAIN, TARGET_RMS / rms);
+  if (peak * gain > 0.98) gain = 0.98 / peak;
+  if (gain !== 1) {
+    for (let i = 0; i < samples.length; i++) samples[i] *= gain;
+  }
+  return { rms, gain };
+}
+
+function toSpeech(text: string, samples: Float32Array, sampleRate: number): SpeechForLipsync {
+  const { rms, gain } = levelSamples(samples);
+  logRemote(
+    `[TTS] Synthesized "${text.substring(0, 20)}...", samples: ${samples.length}, ` +
+      `rate: ${sampleRate}, rms: ${rms.toFixed(3)}, level gain: ${gain.toFixed(2)}x`
+  );
+  // AudioBuffer's bare constructor avoids spinning up (and leaking until GC)
+  // a whole AudioContext per synthesized sentence.
+  const buffer = new AudioBuffer({ length: samples.length, sampleRate, numberOfChannels: 1 });
+  buffer.getChannelData(0).set(samples);
+  const durationMs = (samples.length / sampleRate) * 1000;
+  return { text, audio: buffer, ...estimateTimings(text, durationMs) };
+}
+
+/** Rough sentence split, for callers that hand over a whole block of text. */
+function speechSegments(text: string, voice?: string): string[] {
+  // Preserve context such as "No. 1993" before splitting at punctuation.
+  const spoken = normalizeSpokenNumerals(text.trim());
+  // A single recording keeps the accent and delivery consistent across the turn.
+  if (voice === RESPONDENT_VOICE) return spoken ? [spoken] : [];
+  return spoken
+    .split(/(?<=[.!?])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * How many sentences may be synthesised ahead of playback.
+ *
+ * The consumer plays one clip at a time and only asks for the next once the
+ * current one has finished, so without lookahead every full stop eats the
+ * network round-trip for the next clip (seconds of silence). Holding playback
+ * two clips behind synthesis keeps the next sentences in flight while the
+ * current one plays, so a slow round-trip can never leave a full stop silent.
+ */
+const SYNTH_LOOKAHEAD = 3;
+
+/**
+ * The first sentence of a turn that is about to speak, synthesised while the
+ * current speaker is still talking. Lookahead cannot cover a speaker change:
+ * the next turn's text does not exist until the model answers. The simulation
+ * calls this as soon as that answer lands, so the next voice starts the moment
+ * the previous one stops instead of waiting out a fresh round-trip.
+ */
+const prefetchedClips = new Map<
+  string,
+  Promise<{ text: string; audio: Float32Array; sampleRate: number }>
+>();
+
+function clipKey(sentence: string, voice?: string): string {
+  return `${voice ?? ""}\u0000${sentence}`;
+}
+
+/** Warm the opening clips of a turn that is about to be spoken. */
+export function prefetchSpeech(text: string, voice?: string): void {
+  // Two sentences: the first covers the speaker change, the second covers the
+  // first sentence's full stop. A single short opener ("Yes, Counsel.") would
+  // otherwise leave the following sentence to a cold round-trip.
+  for (const sentence of speechSegments(text, voice).slice(0, 2)) {
+    const key = clipKey(sentence, voice);
+    if (prefetchedClips.has(key)) continue;
+    const pending = speakOne(sentence, voice);
+    // The consumer retries on use if this fails; keep a prefetch failure from
+    // surfacing as an unhandled rejection in the meantime.
+    pending.catch(() => {});
+    prefetchedClips.set(key, pending);
+  }
+  // One turn is prefetched at a time; cap the map so retries or a new sitting
+  // cannot accumulate clips.
+  while (prefetchedClips.size > 8) {
+    const oldest = prefetchedClips.keys().next().value;
+    if (oldest === undefined) break;
+    prefetchedClips.delete(oldest);
+  }
+}
+
+/**
+ * Synthesize sentence by sentence, yielding each clip as soon as it is ready
+ * so the judge starts speaking after the FIRST sentence rather than the whole
+ * reply. Accepts either a complete string or a stream of sentences, which is
+ * what the live bench passes as the model produces them. Synthesis runs a
+ * clip ahead of playback (see SYNTH_LOOKAHEAD), so the pause at a full stop
+ * is playback scheduling, not a fresh round-trip.
+ */
+export async function* synthesizeStream(
+  text: string | AsyncIterable<string>,
+  voice?: string
+): AsyncGenerator<SpeechForLipsync> {
+  const source: AsyncIterable<string> =
+    typeof text === "string"
+      ? (async function* () {
+          yield* speechSegments(text, voice);
+        })()
+      : text;
+
+  const queue: Promise<{ text: string; audio: Float32Array; sampleRate: number }>[] = [];
+  const enqueue = (sentence: string) => {
+    const key = clipKey(sentence, voice);
+    const prefetched = prefetchedClips.get(key);
+    prefetchedClips.delete(key);
+    // A warmed clip starts instantly; if it failed, retry the sentence so a
+    // prefetch miss can never cost the turn its audio.
+    const pending = prefetched
+      ? prefetched.catch(() => speakOne(sentence, voice))
+      : speakOne(sentence, voice);
+    // If the consumer abandons the stream mid-playback this clip is never
+    // awaited; swallow the rejection here so it does not surface as an
+    // unhandled promise — a real await still rejects as before.
+    pending.catch(() => {});
+    queue.push(pending);
+  };
+
+  for await (const sentence of source) {
+    const spoken = typeof text === "string" ? sentence : normalizeSpokenNumerals(sentence.trim());
+    if (!spoken) continue;
+    enqueue(spoken);
+    while (queue.length >= SYNTH_LOOKAHEAD) {
+      const clip = await queue.shift()!;
+      if (!clip.audio.length) continue;
+      yield toSpeech(clip.text, clip.audio, clip.sampleRate);
+    }
+  }
+  while (queue.length) {
+    const clip = await queue.shift()!;
+    if (!clip.audio.length) continue;
+    yield toSpeech(clip.text, clip.audio, clip.sampleRate);
+  }
+}
+
+export async function synthesize(text: string, voice?: string): Promise<SpeechForLipsync> {
+  const spoken = normalizeSpokenNumerals(text);
+  const clip = await speakOne(spoken, voice);
+  return toSpeech(clip.text, clip.audio, clip.sampleRate);
+}
+
+// Fallback when Kokoro can't load (no worker support, no WASM, offline): plain
+// browser speech synthesis — audible but without lip-sync.
+export function speakFallback(text: string, signal: AbortSignal): Promise<void> {
+  return new Promise((resolve) => {
+    if (signal.aborted) return resolve();
+    const u = new SpeechSynthesisUtterance(normalizeSpokenNumerals(text));
+    u.rate = 0.95;
+    const finish = () => {
+      signal.removeEventListener("abort", stop);
+      resolve();
+    };
+    const stop = () => {
+      speechSynthesis.cancel();
+      finish();
+    };
+    u.onend = finish;
+    u.onerror = finish;
+    signal.addEventListener("abort", stop, { once: true });
+    speechSynthesis.speak(u);
+  });
+}
+
+let sharedCtx: AudioContext | null = null;
+
+export function unlockAudio() {
+  if (!sharedCtx) {
+    type WebkitWindow = Window & { webkitAudioContext?: typeof window.AudioContext };
+    const AudioCtor = window.AudioContext || (window as WebkitWindow).webkitAudioContext;
+    if (!AudioCtor) return;
+    sharedCtx = new AudioCtor();
+    logRemote(`[TTS] AudioContext created, state: ${sharedCtx.state}`);
+  }
+  if (sharedCtx.state === "suspended") {
+    logRemote("[TTS] Resuming suspended AudioContext...");
+    sharedCtx.resume().catch((err) => logRemote(`[TTS] Resume failed: ${err}`));
+  }
+}
+
+let stopActiveSpeech: (() => void) | undefined;
+
+export function abortAllSpeech() {
+  stopActiveSpeech?.();
+}
+
+/** Helper to play SpeechForLipsync directly without a talking head.
+ *  `speed` adjusts playback rate (default 1 — natural rate). */
+export function playSpeech(speech: SpeechForLipsync, speed = 1): Promise<void> {
+  abortAllSpeech();
+  return new Promise((resolve, reject) => {
+    try {
+      unlockAudio();
+      const ctx = sharedCtx!;
+      logRemote(`[TTS] Playing audio, state: ${ctx.state}, duration: ${speech.audio.duration}s, speed: ${speed}x`);
+      const source = ctx.createBufferSource();
+      source.buffer = speech.audio;
+      source.playbackRate.value = speed;
+      source.connect(ctx.destination);
+      const finish = () => {
+        if (stopActiveSpeech !== finish) return;
+        stopActiveSpeech = undefined;
+        clearTimeout(timeout);
+        source.onended = null;
+        try {
+          source.stop();
+        } catch {}
+        source.disconnect();
+        logRemote(`[TTS] Finished playing audio`);
+        resolve();
+      };
+
+      const durationMs = (speech.audio.duration / speed) * 1000;
+      source.start();
+      stopActiveSpeech = finish;
+      source.onended = finish;
+      const timeout = setTimeout(finish, durationMs + 500);
+    } catch (err) {
+      logRemote(`[TTS] Error in playSpeech: ${err}`);
+      reject(err);
+    }
+  });
+}

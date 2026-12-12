@@ -1,0 +1,49 @@
+import assert from "node:assert/strict";
+import { LAW_SECTORS } from "../lib/sectors";
+import { drawMoot, parseBrief } from "../lib/moot-generation";
+import { hearingBody, opposingRole, proceedingFor, type MootProblem } from "../lib/moot";
+import { arcSystemPrompt, counselSystemPrompt, judgeSystemPrompt } from "../lib/llm/judge";
+
+let state = 42;
+const random = () => {
+  state = (Math.imul(1664525, state) + 1013904223) >>> 0;
+  return state / 2 ** 32;
+};
+
+const forums = new Set<string>();
+for (const { id } of LAW_SECTORS) {
+  let previous: Parameters<typeof drawMoot>[2];
+  let anchored = 0;
+  for (let sample = 0; sample < 300; sample++) {
+    const draw = drawMoot(id, random, previous);
+    const roles: readonly string[] = proceedingFor(draw).roles;
+    assert.ok(roles.includes(draw.side));
+    assert.notEqual(draw.proceeding, previous?.proceeding);
+    assert.ok(draw.scenario.forums.includes(draw.proceeding));
+    if (draw.reference) {
+      anchored++;
+      assert.match(draw.reference.url ?? "", /^https:/);
+    }
+    forums.add(draw.proceeding);
+    previous = { proceeding: draw.proceeding, referenceId: draw.reference?.id };
+  }
+  assert.ok(anchored > 220 && anchored < 290, `${id} anchored draws: ${anchored}`);
+}
+assert.ok(forums.has("court-of-appeal"));
+assert.ok(forums.has("high-court-civil"));
+assert.ok(forums.has("magistrates-criminal"));
+assert.ok(forums.has("equal-opportunities-tribunal"));
+assert.ok(forums.has("human-rights-tribunal"));
+
+const brief = parseBrief(JSON.stringify({ title: "Example", facts: "A contested claim", issues: ["Evidence", "Remedy"] }));
+const tribunal: MootProblem = { ...brief, side: "respondent", proceeding: "equal-opportunities-tribunal" };
+assert.equal(opposingRole(tribunal), "complainant");
+assert.equal(hearingBody(tribunal), "tribunal");
+assert.match(judgeSystemPrompt("constitutional", tribunal, false, "moderate", "closing-invite-first"), /Invite counsel for the complainant alone/);
+assert.match(counselSystemPrompt("constitutional", tribunal, "moderate", "respondent", "opening"), /May it please the Tribunal/);
+assert.match(arcSystemPrompt("constitutional", tribunal), /"winner": "complainant" \| "respondent"/);
+const trial: MootProblem = { ...brief, side: "accused", proceeding: "magistrates-criminal" };
+assert.equal(opposingRole(trial), "prosecution");
+assert.match(judgeSystemPrompt("criminal", trial), /beyond reasonable doubt/);
+assert.equal(opposingRole({ ...brief, side: "respondent" }), "appellant");
+console.log("Moot shuffle, reference coverage, role pairing, forum prompts and legacy appeals passed.");

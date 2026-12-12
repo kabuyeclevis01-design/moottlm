@@ -1,0 +1,131 @@
+import { proceedingFor } from "@/lib/moot";
+import { NextRequest, NextResponse } from "next/server";
+import type { ChatMessage } from "@/lib/llm/provider";
+import { counselSystemPrompt, type CounselPhase, type MootProblem, type SessionDifficulty } from "@/lib/llm/judge";
+import { formatContext } from "@/lib/rag/store";
+import { advocacyBundle, CASE_SUBMISSION_RULE, submitWithAuthorities } from "@/lib/kb/advocacy";
+import { authorityLedger } from "@/lib/kb/authority-ledger";
+import type { Speaker } from "@/lib/store";
+
+export const runtime = "nodejs";
+export const dynamic = "force-dynamic";
+
+type CounselRequest = {
+  sectorId: string;
+  difficulty?: SessionDifficulty;
+  problem?: MootProblem;
+  /** Which side is being asked to speak; a watched moot alternates advocates. */
+  side?: MootProblem["side"];
+  transcript: { speaker: Speaker; text: string }[];
+  /** Session id — counsel argues from the same bundle the bench sees. */
+  scope?: string;
+  /** "opening" for a side's first submission; "closing-prayers" for its last. */
+  phase?: CounselPhase;
+  /** The voice this advocate is heard in; the invented name must match it. */
+  voiceGender?: "male" | "female";
+};
+
+export async function POST(req: NextRequest) {
+  let body: CounselRequest;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+  if (!body.sectorId || !Array.isArray(body.transcript)) {
+    return NextResponse.json({ error: "sectorId and transcript required" }, { status: 400 });
+  }
+
+  const side = body.side ?? (body.problem ? body.problem.side : "appellant");
+  const problemSide = body.problem ? body.problem.side : "appellant";
+
+  const recent = body.transcript.slice(-8).reverse();
+  const lastJudge = recent.find((t) => t.speaker === "judge");
+  const opponentTag = side === problemSide ? "opposing" : "counsel";
+  const lastOpponent = recent.find((t) => t.speaker === opponentTag);
+  const query = [
+    lastJudge?.text,
+    lastOpponent?.text,
+    body.problem?.issues.join(" "),
+    body.problem?.facts,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  const scope = body.scope ?? null;
+  const authorities = await advocacyBundle(query, body.sectorId, scope, body.problem?.reference?.id);
+  const context = formatContext(authorities);
+
+  // The record is written from the perspective of the side about to speak:
+  // whether a "counsel" entry is this advocate's own depends on which side the
+  // moot problem assigned the student, not on the speaker tag itself.
+  const record = body.transcript
+    .slice(-16)
+    .map((t) => {
+      if (t.speaker === "judge") return `THE COURT: ${t.text}`;
+      if (t.speaker === (side === problemSide ? "counsel" : "opposing"))
+        return `YOU PREVIOUSLY SUBMITTED: ${t.text}`;
+      return `YOUR OPPONENT: ${t.text}`;
+    })
+    .join("\n");
+
+  const ledger = authorityLedger({
+    transcript: body.transcript,
+    side,
+    problemSide,
+    bundle: authorities,
+  });
+
+  // The phase instruction sits far back in the system prompt; restating it
+  // in the final turn is what the model actually acts on.
+  const ask =
+    body.phase === "opening"
+      ? `\n\n(This is your OPENING submission: begin "${proceedingFor(body.problem).address}", introduce yourself by name, state for whom you appear and name your assigned role — state the orders you seek, outline your issues, then open your first submission on your strongest authority: name the case or provision, state its ratio, and apply it to these facts. Hard limit: 115 words — count them, and stop at the limit rather than crowding in more points. Choose a second judgment if it helps frame the other issue or distinguish the likely answer.)`
+      : body.phase === "closing-prayers"
+        ? "\n\n(This is your CLOSING submission: state the disposition and relief available in this proceeding. Two sentences at most. Do not argue new points.)"
+        : "\n\n(It is your turn to speak. Make your submission in two to four sentences, about eighty-five words at most — answer, authority, application, stated once. Ground it in an authority you have not already made the centre of a submission.)";
+
+  const messages: ChatMessage[] = [
+    {
+      role: "system",
+      content:
+        counselSystemPrompt(
+          body.sectorId,
+          body.problem,
+          body.difficulty,
+          side,
+          body.phase,
+          body.voiceGender
+        ) +
+        context +
+        ledger +
+        (body.phase === "closing-prayers" ? "" : `\n\n${CASE_SUBMISSION_RULE}`),
+    },
+    {
+      role: "user",
+      content: `${record}${ask}`,
+    },
+  ];
+
+  try {
+    const start = Date.now();
+    // Buffered rather than streamed: this submission is spoken through TTS and
+    // read on the record, and both wait for the whole text anyway.
+    const result = await submitWithAuthorities(messages, authorities, scope, {
+      temperature: 0.65,
+      maxTokens: 400,
+      timeoutMs: 20_000,
+      signal: req.signal,
+    }, body.phase);
+    return NextResponse.json({
+      ...result,
+      side,
+      latencyMs: Date.now() - start,
+    });
+  } catch (err) {
+    return NextResponse.json(
+      { error: err instanceof Error ? err.message : "Counsel unavailable" },
+      { status: 502 }
+    );
+  }
+}

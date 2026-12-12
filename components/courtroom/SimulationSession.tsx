@@ -1,0 +1,801 @@
+"use client";
+
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { useSession, type Speaker, type TranscriptEntry } from "@/lib/store";
+import { hearingBody, proceedingFor, type PartyRole } from "@/lib/moot";
+import { LAW_SECTORS } from "@/lib/sectors";
+import { HEAR_OPPOSING, type CourtPhase, type CounselPhase, type MootProblem, type SessionDifficulty } from "@/lib/llm/judge";
+import { JudgeAvatar, type JudgeAvatarHandle } from "@/components/courtroom/JudgeAvatar";
+import {
+  BriefPanel,
+  InsightsPanel,
+  MatterOverlay,
+  RecordPanel,
+} from "@/components/insights/InsightsPanel";
+import { MobileSessionNav, type MobileSessionTab } from "./MobileSessionNav";
+import { previousMoot, saveSession } from "@/lib/history";
+import { newId } from "@/lib/ids";
+import type { Authority } from "@/lib/coach/types";
+import { abortAllSpeech, playSpeech, prefetchSpeech, synthesizeStream, unlockAudio } from "@/lib/voice/tts";
+import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
+
+/**
+ * A watched moot: the bench and counsel for both sides argue the problem end
+ * to end while the student listens. Everything is spoken aloud — the whole
+ * point is to hear how an exchange of submissions actually sounds, before
+ * ever standing up.
+ */
+
+type BenchSpeaker = "judge" | "first" | "second";
+/** The bench, the two advocates, and the clerk who opens and closes the court. */
+type CourtVoice = BenchSpeaker | "clerk";
+
+const VOICES: Record<CourtVoice, string> = {
+  judge: "frost",
+  first: "baobab",
+  second: RESPONDENT_VOICE,
+  clerk: "godfrey",
+};
+
+// The advocate invents their own name in the opening, so the sitting has to
+// tell the model which voice will speak it: a female voice must introduce a
+// woman and a male voice a man, or the courtroom visibly mismatches.
+const VOICE_GENDER: Record<CourtVoice, "male" | "female"> = {
+  judge: "male",
+  first: "male",
+  second: "female",
+  clerk: "male",
+};
+
+/**
+ * How long a sitting may run before the court rises: ten minutes, with the
+ * final stretch reserved for closing prayers and the court's ruling
+ * (CLOSING_MS). Sized so a full course of brief exchanges fits even when a
+ * provider is slow on a turn or two.
+ */
+const SITTING_MS = 600_000;
+/**
+ * How long before the rise the closing sequence begins: the bench invites
+ * closing submissions, each side asks for its prayers, and the court rules.
+ */
+const CLOSING_MS = 180_000;
+const MAX_TURNS = 28;
+/**
+ * Silence between turns. A handover has to be audible, not merely correct:
+ * synthesis and the avatar can both report "finished" a moment before the
+ * room is actually quiet, and the next advocate then walks over the tail of
+ * the last sentence. Three seconds is the beat the user hears as a change of
+ * speaker.
+ */
+const TURN_GAP_MS = 3000;
+
+const OPENING_RUN: BenchSpeaker[] = [
+  "first", "judge", "first", "judge", "second", "judge", "second", "judge",
+];
+const REPLY_CYCLE: BenchSpeaker[] = ["first", "judge", "second", "judge"];
+const OPENING_STEPS = new Set([0, 4]);
+
+const scheduledSpeaker = (step: number): BenchSpeaker =>
+  step < OPENING_RUN.length
+    ? OPENING_RUN[step]
+    : REPLY_CYCLE[(step - OPENING_RUN.length) % REPLY_CYCLE.length];
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+type TurnResult = {
+  text: string;
+  /** The bundle that grounded this turn, merged into the authorities panel. */
+  authorities: Authority[];
+};
+
+async function fetchTurn(opts: {
+  speaker: BenchSpeaker;
+  sectorId: string;
+  difficulty: SessionDifficulty;
+  problem: MootProblem;
+  transcript: TranscriptEntry[];
+  scope: string;
+  signal: AbortSignal;
+  phase?: CourtPhase | CounselPhase;
+  /** Watched moot: how this judge intervention fits the order of address. */
+  turnTo?: { side: PartyRole; opening?: boolean };
+  holdOpposing?: boolean;
+}): Promise<TurnResult | null> {
+  const { speaker, sectorId, difficulty, problem, transcript, scope, signal, phase, turnTo, holdOpposing } = opts;
+  try {
+    if (speaker === "judge") {
+      const res = await fetch("/api/judge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        signal,
+        body: JSON.stringify({
+          sectorId,
+          difficulty,
+          scope,
+          problem,
+          phase,
+          turnTo,
+          holdOpposing,
+          transcript: transcript.slice(-20),
+        }),
+      });
+      if (!res.ok) return null;
+      const data = await res.json();
+      const reply = typeof data.reply === "string" ? data.reply.trim() : "";
+      const authorities = Array.isArray(data.authorities) ? data.authorities : [];
+      return reply ? { text: reply, authorities } : null;
+    }
+    const res = await fetch("/api/counsel", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal,
+      body: JSON.stringify({
+        sectorId,
+        side: proceedingFor(problem).roles[speaker === "first" ? 0 : 1],
+        difficulty,
+        scope,
+        problem,
+        phase: phase === "closing-prayers" || phase === "opening" ? phase : undefined,
+        voiceGender: VOICE_GENDER[speaker],
+        transcript: transcript.slice(-14),
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const submission = typeof data.submission === "string" ? data.submission.trim() : "";
+    const authorities = Array.isArray(data.authorities) ? data.authorities : [];
+    return submission ? { text: submission, authorities } : null;
+  } catch {
+    return null;
+  }
+}
+
+export function SimulationSession({
+  sessionId,
+  sectorId,
+  difficulty = "moderate",
+}: {
+  sessionId: string;
+  sectorId: string;
+  difficulty?: SessionDifficulty;
+}) {
+  const router = useRouter();
+  const judgeRef = useRef<JudgeAvatarHandle>(null);
+  const ctlRef = useRef<AbortController | null>(null);
+  const runningRef = useRef(false);
+  const startedAtRef = useRef<number | null>(null);
+
+  const problem = useSession((s) => s.problem);
+  const problemError = useSession((s) => s.problemError);
+  const problemErrorReason = useSession((s) => s.problemErrorReason);
+  const problemNonce = useSession((s) => s.problemNonce);
+  const retryProblem = useSession((s) => s.retryProblem);
+  const transcript = useSession((s) => s.transcript);
+  const startSession = useSession((s) => s.startSession);
+  const setProblem = useSession((s) => s.setProblem);
+  const setProblemError = useSession((s) => s.setProblemError);
+  const addEntry = useSession((s) => s.addEntry);
+  const addAuthorities = useSession((s) => s.addAuthorities);
+  const setStatus = useSession((s) => s.setStatus);
+
+  const [phase, setPhase] = useState<"idle" | "running" | "finished" | "error">("idle");
+  const [currentSpeaker, setCurrentSpeaker] = useState<BenchSpeaker | null>(null);
+  const [subtitle, setSubtitle] = useState("");
+  const [elapsed, setElapsed] = useState(0);
+  const [notice, setNotice] = useState("");
+  // The line the clerk is speaking, shown while his voice is heard. He opens
+  // the sitting and announces its close; the rest of the court never uses it.
+  const [clerkLine, setClerkLine] = useState<string | null>(null);
+  /** Which room the phone is looking at; desktop renders the rails at once. */
+  const [mobileTab, setMobileTab] = useState<MobileSessionTab>("court");
+
+  // "idle" is overloaded: it means loading until the brief lands, ready after.
+  const phaseKey =
+    phase === "idle" ? (problem ? "ready" : "loading") : phase;
+
+  useLayoutEffect(() => {
+    startSession(sessionId, sectorId, difficulty);
+  }, [sessionId, sectorId, difficulty, startSession]);
+
+  // Settle the brief, with the same retry the benches use. Each failure the
+  // provider reports as a quota problem stops the loop — retrying a rate
+  // limit in a tight loop only digs the hole deeper.
+  useEffect(() => {
+    if (problem) return;
+    let cancelled = false;
+    let reason = "";
+    const ctl = new AbortController();
+    (async () => {
+      setPhase("idle");
+      for (let attempt = 0; attempt < 3 && !cancelled; attempt++) {
+        if (attempt > 0) await sleep(800 * attempt);
+        try {
+          const res = await fetch("/api/problem", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sectorId, difficulty, previous: previousMoot(sectorId, sessionId) }),
+            signal: ctl.signal,
+          });
+          const data = await res.json();
+          if (cancelled) return;
+          if (res.ok && data.problem) {
+            setProblem(data.problem);
+            setProblemError(false);
+            // A slow success can land after the watchdog has already put the
+            // screen into its error state; clear that too.
+            setPhase((current) => (current === "error" ? "idle" : current));
+            return;
+          }
+          reason = data.reason ?? "";
+          if (data.quota) break;
+        } catch {
+          if (cancelled) return;
+        }
+      }
+      if (!cancelled) {
+        setProblemError(true, reason);
+        setPhase("error");
+      }
+    })();
+    return () => {
+      cancelled = true;
+      ctl.abort();
+    };
+    // problemNonce re-runs this after the student asks for the brief again.
+  }, [problem, sectorId, sessionId, difficulty, problemNonce, setProblem, setProblemError]);
+
+  // A phone can suspend this request when the page is backgrounded. After a
+  // minute without a brief, stop pretending it is still coming.
+  useEffect(() => {
+    if (problem || problemError) return;
+    const t = setTimeout(() => {
+      const s = useSession.getState();
+      if (s.sessionId === sessionId && !s.problem && !s.problemError) {
+        s.setProblemError(true, "The brief did not arrive. Draw it up again.");
+        setPhase("error");
+      }
+    }, 50_000);
+    return () => clearTimeout(t);
+  }, [problem, problemError, sessionId]);
+
+  // Returning from another app or a dropped connection: ask again if the
+  // brief is still missing — the old request may have been suspended.
+  useEffect(() => {
+    let hiddenAt = 0;
+    const onVisibility = () => {
+      if (document.hidden) {
+        hiddenAt = Date.now();
+        return;
+      }
+      if (hiddenAt && Date.now() - hiddenAt > 8_000) {
+        hiddenAt = 0;
+        const s = useSession.getState();
+        if (s.sessionId === sessionId && !s.problem && !s.problemError) s.retryProblem();
+      }
+    };
+    const onOnline = () => {
+      const s = useSession.getState();
+      if (s.sessionId === sessionId && !s.problem && !s.problemError) s.retryProblem();
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    window.addEventListener("online", onOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      window.removeEventListener("online", onOnline);
+    };
+  }, [sessionId]);
+
+  useEffect(() => {
+    // Read post-reset state: at mount this effect can run with the previous
+    // session's transcript still in the closure.
+    const s = useSession.getState();
+    if (s.sessionId !== sessionId || s.transcript.length === 0) return;
+    saveSession({
+      id: sessionId,
+      sectorId,
+      difficulty,
+      startedAt: (startedAtRef.current ??= Date.now()),
+      updatedAt: Date.now(),
+      problemTitle: s.problem?.title ?? null,
+      problem: s.problem,
+      watching: true,
+      transcript: s.transcript,
+      debrief: null,
+    });
+  }, [transcript, sessionId, sectorId, difficulty]);
+
+  useEffect(
+    () => () => {
+      runningRef.current = false;
+      ctlRef.current?.abort();
+      abortAllSpeech();
+    },
+    []
+  );
+
+  const speak = useCallback(async (speaker: CourtVoice, text: string) => {
+    if (speaker === "judge") {
+      await judgeRef.current?.say(text, { voice: VOICES.judge });
+      return;
+    }
+    for await (const speech of synthesizeStream(text, VOICES[speaker])) {
+      if (!runningRef.current) return;
+      await playSpeech(speech);
+    }
+  }, []);
+
+  const riseEarly = () => {
+    runningRef.current = false;
+    ctlRef.current?.abort();
+    abortAllSpeech();
+    judgeRef.current?.stop();
+    setCurrentSpeaker(null);
+    setClerkLine(null);
+    setPhase("finished");
+    setStatus("idle");
+  };
+
+  const callToOrder = async () => {
+    if (!problem || runningRef.current) return;
+    unlockAudio();
+    runningRef.current = true;
+    setPhase("running");
+    setNotice("");
+    const ctl = new AbortController();
+    ctlRef.current = ctl;
+    const t0 = Date.now();
+    const roles = proceedingFor(problem).roles;
+    const openingLine = `All rise. The ${hearingBody(problem)} is in session.`;
+    const closingLine = "All rise. This session is adjourned.";
+
+    // The clerk brings the court to order in godfrey's voice — heard, not
+    // merely shown — and only then does the record begin.
+    setClerkLine(openingLine);
+    try {
+      await speak("clerk", openingLine);
+    } catch {
+      // A silent clerk must not stop the sitting from opening.
+    }
+    setClerkLine(null);
+    if (!runningRef.current) return;
+
+    let fails = 0;
+    let retried = false;
+    // How many exchanges of the ordered schedule have been spoken (or skipped).
+    let mainStep = 0;
+
+    // The bench hears each party’s closing submissions before ruling.
+    const closingPlan: { speaker: BenchSpeaker; phase: CourtPhase }[] = [
+      { speaker: "judge", phase: "closing-invite-first" },
+      { speaker: "first", phase: "closing-prayers" },
+      { speaker: "judge", phase: "closing-invite-second" },
+      { speaker: "second", phase: "closing-prayers" },
+      { speaker: "judge", phase: "closing-ruling" },
+    ];
+    let closing = -1;
+
+    // The next turn is fetched while the current one is still speaking: its
+    // text is the one thing synthesis cannot warm in advance. The result is
+    // consumed only if the schedule still points at the same step.
+    let pendingTurn: {
+      closing: number;
+      mainStep: number;
+      result: Promise<TurnResult | null>;
+    } | null = null;
+
+    const planTurn = (closingIndex: number, mainIndex: number) => {
+      if (closingIndex >= 0) {
+        const step = closingPlan[closingIndex];
+        return step ? { speaker: step.speaker, phase: step.phase } : null;
+      }
+      const speaker = scheduledSpeaker(mainIndex);
+      let phase: CourtPhase | CounselPhase | undefined;
+      // A side's first words are its formal opening.
+      if (OPENING_STEPS.has(mainIndex)) phase = "opening";
+      let turnTo: { side: PartyRole; opening?: boolean } | undefined;
+      let holdOpposing: boolean | undefined;
+      // A judge intervention must also fit the order of address: tell the
+      // bench whether it hands over after speaking, and to whom.
+      if (speaker === "judge") {
+        const next = scheduledSpeaker(mainIndex + 1);
+        const prev = scheduledSpeaker(mainIndex - 1);
+        if (next !== "judge" && next !== prev) {
+          turnTo = { side: roles[next === "first" ? 0 : 1], opening: OPENING_STEPS.has(mainIndex + 1) };
+        } else if (next !== "judge") {
+          holdOpposing = true;
+        }
+      }
+      return { speaker, phase, turnTo, holdOpposing };
+    };
+
+    for (
+      let turn = 0;
+      turn < MAX_TURNS + closingPlan.length && runningRef.current;
+      turn++
+    ) {
+      const elapsed = Date.now() - t0;
+      // The hard cap applies only to the main exchanges; once the closing
+      // sequence has begun it always runs to the ruling, even if a slow
+      // provider pushes the sitting past the ten minutes.
+      if (closing === -1 && elapsed > SITTING_MS) {
+        setNotice("The court rises — the ten minutes allowed for this sitting are up.");
+        break;
+      }
+      if (closing === -1 && (elapsed > SITTING_MS - CLOSING_MS || mainStep >= MAX_TURNS)) {
+        closing = 0;
+      }
+      if (closing >= closingPlan.length) break;
+
+      const plan = planTurn(closing, mainStep);
+      if (!plan) break;
+      const { speaker, phase } = plan;
+      setCurrentSpeaker(speaker);
+      setSubtitle("");
+
+      // Consume the turn fetched during the previous speech when it still
+      // matches this step; otherwise ask now. Scripted beats never touch the
+      // model.
+      let fetched: Promise<TurnResult | null>;
+      if (
+        pendingTurn &&
+        pendingTurn.closing === closing &&
+        pendingTurn.mainStep === mainStep
+      ) {
+        fetched = pendingTurn.result;
+      } else {
+        fetched = fetchTurn({
+          ...plan,
+          sectorId,
+          difficulty,
+          problem,
+          transcript: useSession.getState().transcript,
+          scope: sessionId,
+          signal: ctl.signal,
+        });
+      }
+      pendingTurn = null;
+      const turn = await fetched;
+      if (!runningRef.current) break;
+
+      if (!turn) {
+        if (++fails >= 3) {
+          setNotice("The sitting ended early — the court could not be reached.");
+          break;
+        }
+        if (!retried) {
+          retried = true;
+          await sleep(1500);
+          continue;
+        }
+        retried = false;
+        // A closing step that never lands is skipped, not reassigned; a main
+        // step that fails surrenders its slot in the schedule.
+        if (closing >= 0) {
+          closing++;
+        } else {
+          mainStep++;
+        }
+        continue;
+      }
+      fails = 0;
+      retried = false;
+
+      // Both sides' bundles build the authorities panel as the hearing runs.
+      if (turn.authorities.length) addAuthorities(turn.authorities);
+
+      const clean = turn.text.replace(HEAR_OPPOSING, "").trim();
+      if (clean) {
+        setSubtitle(clean);
+        addEntry({
+          speaker: (speaker === "judge"
+            ? "judge"
+            : roles[speaker === "first" ? 0 : 1] === problem.side
+              ? "counsel"
+              : "opposing") as Speaker,
+          text: clean,
+          at: Date.now(),
+        });
+        // Warm the next turn while this one is spoken. The model's answer and
+        // the next speaker's first clip then land during the current speech,
+        // so the pause at the full stop that ends this turn stays short.
+        if (
+          runningRef.current &&
+          closing === -1 &&
+          mainStep + 1 < MAX_TURNS &&
+          Date.now() - t0 < SITTING_MS - CLOSING_MS - 15_000
+        ) {
+          const next = planTurn(-1, mainStep + 1);
+          if (next) {
+            const result = fetchTurn({
+              ...next,
+              sectorId,
+              difficulty,
+              problem,
+              transcript: useSession.getState().transcript,
+              scope: sessionId,
+              signal: ctl.signal,
+            }).then((res) => {
+              if (res && runningRef.current) {
+                const nextText = res.text.replace(HEAR_OPPOSING, "").trim();
+                if (nextText) prefetchSpeech(nextText, VOICES[next.speaker]);
+              }
+              return res;
+            });
+            pendingTurn = { closing: -1, mainStep: mainStep + 1, result };
+          }
+        }
+        // A deliberate beat before every turn, so one speaker's tail can
+        // never bleed into the next speaker's opening. The next turn has
+        // already been fetched and warmed above, so this costs only room tone.
+        await sleep(TURN_GAP_MS);
+        if (!runningRef.current) break;
+        try {
+          await speak(speaker, clean);
+        } catch (err) {
+          // A TTS failure must not kill the sitting — the submission is
+          // already on the record, so carry on to the next turn silently.
+          console.warn("Simulation TTS failed:", err);
+        }
+        if (closing === -1) mainStep++;
+      }
+      if (closing >= 0) {
+        closing++;
+        if (phase === "closing-ruling") {
+          setNotice(`The ${hearingBody(problem)} has heard both sides and rises.`);
+          break;
+        }
+      }
+    }
+
+    // The clerk closes the court in the same voice that opened it. "Rise
+    // early" clears the flag first, so an interrupted sitting rises in
+    // silence rather than waiting out the announcement.
+    if (runningRef.current) {
+      setClerkLine(closingLine);
+      try {
+        await speak("clerk", closingLine);
+      } catch {
+        // The sitting is over either way; the notice still shows the rise.
+      }
+      setClerkLine(null);
+    }
+
+    runningRef.current = false;
+    setCurrentSpeaker(null);
+    setPhase("finished");
+  };
+
+  useEffect(() => {
+    if (phaseKey !== "running") return;
+    const started = Date.now();
+    const timer = setInterval(() => setElapsed(Date.now() - started), 500);
+    return () => clearInterval(timer);
+  }, [phaseKey]);
+
+  const remaining = Math.max(0, SITTING_MS - elapsed);
+  const countdown = `${Math.floor(remaining / 60_000)}:${String(
+    Math.floor((remaining % 60_000) / 1000)
+  ).padStart(2, "0")}`;
+
+  return (
+    <div className="flex h-dvh flex-col bg-[#0d0b09] text-stone-100">
+      <header className="flex shrink-0 items-center justify-between gap-2 border-b border-stone-800 px-3 py-2 sm:px-4">
+        <Link
+          href="/dashboard"
+          aria-label="Back to Chambers"
+          className="flex shrink-0 items-center gap-1 text-sm text-stone-500 hover:text-stone-300"
+        >
+          <span aria-hidden>←</span>
+          <span className="hidden sm:inline">Chambers</span>
+        </Link>
+        <div className="flex min-w-0 items-center gap-2 text-sm text-stone-400">
+          <select
+            value={sectorId}
+            onChange={(e) =>
+              router.push(
+                `/session/${newId()}?mode=simulate&sector=${e.target.value}&difficulty=${difficulty}`
+              )
+            }
+            disabled={phase === "running"}
+            aria-label="Area of law"
+            title="Choose the branch of law to watch"
+            className="min-w-0 max-w-[9.5rem] rounded-md border border-stone-700 bg-stone-900 px-2 py-1 text-xs text-stone-300 hover:border-stone-500 focus:outline-none disabled:opacity-50 sm:max-w-none sm:text-sm"
+          >
+            {LAW_SECTORS.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.emoji} {s.name}
+              </option>
+            ))}
+          </select>
+          <span className="hidden shrink-0 rounded-full border border-sky-800/60 bg-sky-950/40 px-2 py-0.5 text-xs text-sky-300 sm:inline-flex">
+            🎭 Simulation
+          </span>
+          {phase === "running" && (
+            <span className="shrink-0 font-mono text-xs tabular-nums text-stone-500">
+              {countdown}
+              <span className="hidden sm:inline"> left</span>
+            </span>
+          )}
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {phase === "running" && (
+            <button
+              onClick={riseEarly}
+              className="rounded-md border border-stone-700 px-2.5 py-1.5 text-xs text-stone-300 hover:border-rose-700/60 hover:text-rose-300 sm:px-3 sm:py-1"
+            >
+              Rise early
+            </button>
+          )}
+          {transcript.length > 0 && phase !== "running" && (
+            <Link
+              href={`/session/${sessionId}/review`}
+              className="rounded-md border border-stone-700 px-2.5 py-1.5 text-xs text-stone-300 hover:border-amber-600/60 hover:text-amber-300 sm:px-3 sm:py-1"
+            >
+              Read the record
+            </Link>
+          )}
+        </div>
+      </header>
+
+      <MobileSessionNav
+        active={mobileTab}
+        onChange={setMobileTab}
+        recordCount={transcript.length}
+      />
+
+      <div
+        className={`min-h-0 flex-1 ${
+          mobileTab === "court" ? "flex" : "hidden lg:flex"
+        }`}
+      >
+        <div className="hidden w-80 shrink-0 xl:block">
+          <BriefPanel
+            sessionId={sessionId}
+            sectorId={sectorId}
+            showUploads={false}
+            showOpposing={false}
+          />
+        </div>
+
+        <div
+          className={`relative flex min-w-0 flex-1 flex-col ${
+            mobileTab === "court" ? "" : "hidden lg:flex"
+          }`}
+        >
+          <MatterOverlay watching />
+          <div className="relative min-w-0 flex-1">
+            <JudgeAvatar
+              ref={judgeRef}
+              onReady={() => setStatus("idle")}
+              onError={() => setStatus("idle", "Audio-only mode")}
+            />
+            {(currentSpeaker || subtitle || clerkLine) && (
+              <div className="absolute inset-x-0 bottom-24 flex flex-col items-center gap-2 px-6">
+                {clerkLine && (
+                  <p className="rounded-lg bg-black/70 px-4 py-2 text-center text-sm text-stone-300 backdrop-blur">
+                    <span className="text-stone-500">The clerk: </span>
+                    {clerkLine}
+                  </p>
+                )}
+                <span
+                  className={`rounded-full px-3 py-0.5 text-xs font-medium ${
+                    currentSpeaker === "judge"
+                      ? "bg-amber-500/20 text-amber-300"
+                      : currentSpeaker === "first"
+                        ? "bg-sky-500/20 text-sky-300"
+                        : "bg-rose-500/20 text-rose-300"
+                  }`}
+                >
+                  {currentSpeaker === "judge" ? proceedingFor(problem).forum : currentSpeaker ? `Counsel for the ${proceedingFor(problem).roles[currentSpeaker === "first" ? 0 : 1]}` : ""}
+                </span>
+                {subtitle && (
+                  <div className="max-h-40 max-w-xl overflow-y-auto rounded-lg bg-black/70 px-4 py-2 text-center text-sm text-stone-200 backdrop-blur">
+                    {subtitle}
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="absolute inset-x-0 bottom-[max(1.5rem,env(safe-area-inset-bottom))] flex flex-col items-center gap-3 px-4 sm:bottom-6 sm:px-6">
+            {notice && (
+              <p className="max-w-xs rounded-md bg-stone-900/80 px-3 py-1.5 text-center text-xs text-stone-400 sm:max-w-none">
+                {notice}
+              </p>
+            )}
+            {phaseKey === "loading" && (
+              <div className="flex flex-col items-center gap-2">
+                <p className="text-sm text-stone-500">The court is settling the brief…</p>
+                <SlowBriefButton onRetry={retryProblem} />
+              </div>
+            )}
+            {phaseKey === "error" && (
+              <div className="flex flex-col items-center gap-2">
+                <p className="max-w-md text-center text-sm text-amber-400">
+                  {problemErrorReason || "The brief could not be drawn up."}
+                </p>
+                <button
+                  onClick={() => {
+                    setPhase("idle");
+                    retryProblem();
+                  }}
+                  className="rounded-md border border-stone-700 px-3 py-1.5 text-xs text-stone-300 hover:border-amber-600/60 hover:text-amber-300"
+                >
+                  Draw up the brief again
+                </button>
+              </div>
+            )}
+            {phaseKey === "ready" && (
+              <button
+                onClick={callToOrder}
+                className="w-full max-w-xs rounded-full bg-amber-500 px-6 py-4 font-medium text-stone-950 shadow-lg hover:bg-amber-400 sm:w-auto sm:px-8"
+              >
+                Call the court to order
+              </button>
+            )}
+            {phaseKey === "finished" && (
+              <div className="flex w-full max-w-xs flex-col items-center gap-2">
+                <p className="text-center text-sm text-stone-400">
+                  The {hearingBody(problem)} has risen. {transcript.length} submissions on the record.
+                </p>
+                <Link
+                  href={`/session/${sessionId}/review`}
+                  className="w-full rounded-full bg-amber-500 px-6 py-3 text-center text-sm font-medium text-stone-950 hover:bg-amber-400"
+                >
+                  Read the record
+                </Link>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="hidden w-96 shrink-0 lg:block">
+          <InsightsPanel showOpposing={false} />
+        </div>
+      </div>
+
+      {/* Phones get one room at a time; the court column stays mounted so a tab
+          tap never tears down the avatar or the sitting in flight. */}
+      {mobileTab === "brief" && (
+        <div className="min-h-0 flex-1 overflow-hidden lg:hidden">
+          <BriefPanel
+            sessionId={sessionId}
+            sectorId={sectorId}
+            showUploads={false}
+            showOpposing={false}
+          />
+        </div>
+      )}
+
+      {mobileTab === "record" && (
+        <div className="min-h-0 flex-1 lg:hidden">
+          <RecordPanel />
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A retry that appears only once the wait has been long enough that silence
+ * reads as a broken screen. Mounted only while the brief is loading, so the
+ * timer resets with the loading state and never fires outside it.
+ */
+function SlowBriefButton({ onRetry }: { onRetry: () => void }) {
+  const [slow, setSlow] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setSlow(true), 8_000);
+    return () => clearTimeout(t);
+  }, []);
+  if (!slow) return null;
+  return (
+    <button
+      onClick={onRetry}
+      className="rounded-md border border-stone-700 px-3 py-1.5 text-xs text-stone-300 hover:border-amber-600/60 hover:text-amber-300"
+    >
+      Draw up the brief again
+    </button>
+  );
+}
