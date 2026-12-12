@@ -43,6 +43,9 @@ type ProviderConfig = {
   fallbacks?: string[];
 };
 
+const geminiBaseUrl = process.env.GOOGLE_GEMINI_BASE_URL?.trim().replace(/\/+$/, "");
+const openRouterBaseUrl = process.env.OPENROUTER_BASE_URL?.trim().replace(/\/+$/, "");
+
 const PROVIDERS: ProviderConfig[] = [
   {
     id: "groq",
@@ -52,7 +55,9 @@ const PROVIDERS: ProviderConfig[] = [
   },
   {
     id: "gemini",
-    baseUrl: "https://generativelanguage.googleapis.com/v1beta/openai",
+    baseUrl: geminiBaseUrl
+      ? `${geminiBaseUrl.replace(/\/v1beta(?:\/openai)?$/, "")}/v1beta/openai`
+      : "https://generativelanguage.googleapis.com/v1beta/openai",
     apiKeyEnv: "GEMINI_API_KEY",
     model: process.env.GEMINI_MODEL ?? "gemini-2.5-flash",
     // Same key, separate daily quota. Fast enough for the bench's 15–20 s
@@ -61,14 +66,17 @@ const PROVIDERS: ProviderConfig[] = [
   },
   {
     id: "openrouter",
-    baseUrl: "https://openrouter.ai/api/v1",
+    // Netlify's injected token authenticates against its gateway, not OpenRouter directly.
+    baseUrl: openRouterBaseUrl || "https://openrouter.ai/api/v1",
     apiKeyEnv: "OPENROUTER_API_KEY",
-    model: process.env.OPENROUTER_MODEL ?? "meta-llama/llama-3.3-70b-instruct:free",
+    model: process.env.OPENROUTER_MODEL ?? (
+      openRouterBaseUrl ? "google/gemini-3.1-flash-lite" : "meta-llama/llama-3.3-70b-instruct:free"
+    ),
   },
 ];
 
 export function configuredProviders(only?: ProviderId[]): ProviderConfig[] {
-  const preferred = process.env.LLM_PROVIDER; // optional: force one first
+  const preferred = process.env.LLM_PROVIDER || (openRouterBaseUrl ? "openrouter" : undefined);
   let available = PROVIDERS.filter((p) => process.env[p.apiKeyEnv]);
   if (only?.length) {
     const restricted = available.filter((p) => only.includes(p.id));
