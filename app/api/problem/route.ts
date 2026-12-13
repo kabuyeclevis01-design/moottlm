@@ -39,6 +39,12 @@ export async function POST(req: NextRequest) {
   }[difficulty];
   const { proceeding, side, scenario, reference, variation } = drawMoot(sector.id, Math.random, previous);
 
+  const assignment = reference
+    ? `Scenario: ${scenario.hinge}\nVariation: ${variation}\nReal source for inspiration: ${reference.ref} (${reference.court ?? "reported judgment"}). ${reference.text} Adapt the legal conflict and factual pattern for the assigned forum. Change at least two material facts so the published outcome does not settle the moot.`
+    : `Create an original problem question in ${sector.name} for the assigned forum. Choose a fresh setting and dispute within this field: ${sector.description}
+Build the facts around this complication: ${variation}
+Frame three linked questions for the bench. Ask which elements each side must establish, how a disputed fact supports a competing rule or defence, and how resolving that dispute changes the order or finding available. Give each side concrete evidence and give counsel reason to apply one authority and distinguish another. Pose the questions without supplying model answers.`;
+
   try {
     const result = await chat(
       [
@@ -50,7 +56,7 @@ Area: ${sector.name}. Relevant legislation may include ${sector.keyStatutes.join
 Use a fictional Ugandan case caption appropriate to the forum, with new party names. A criminal trial caption starts with Uganda. Give 5–7 sentences with concrete competing positions, at least one contested piece of evidence, and the remedy or finding sought. Only appeals have a judgment below. Set two or three live questions that counsel can plausibly argue both ways. Leave the outcome open. Do not invent a legal citation or present fictional events as facts from a real case.
 Return only JSON with string title, string facts and array of string issues.`,
         },
-        { role: "user", content: `Scenario: ${scenario.hinge}\nVariation: ${variation}${reference ? `\nReal source for inspiration: ${reference.ref} (${reference.court ?? "reported judgment"}). ${reference.text} Adapt the legal conflict and factual pattern for the assigned forum. Change at least two material facts so the published outcome does not settle the moot.` : "\nDevelop this as a standalone fictional dispute."}` },
+        { role: "user", content: assignment },
       ],
       { temperature: 0.9, maxTokens: 750, jsonMode: true, signal: req.signal }
     );

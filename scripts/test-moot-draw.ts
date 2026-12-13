@@ -19,15 +19,17 @@ for (const { id } of LAW_SECTORS) {
     const roles: readonly string[] = proceedingFor(draw).roles;
     assert.ok(roles.includes(draw.side));
     assert.notEqual(draw.proceeding, previous?.proceeding);
-    assert.ok(draw.scenario.forums.includes(draw.proceeding));
     if (draw.reference) {
+      assert.ok(draw.scenario.forums.includes(draw.proceeding));
       anchored++;
       assert.match(draw.reference.url ?? "", /^https:/);
+    } else {
+      assert.equal(draw.scenario, undefined);
     }
     forums.add(draw.proceeding);
     previous = { proceeding: draw.proceeding, referenceId: draw.reference?.id };
   }
-  assert.ok(anchored > 220 && anchored < 290, `${id} anchored draws: ${anchored}`);
+  assert.ok(anchored > 180 && anchored < 240, `${id} anchored draws: ${anchored}`);
 }
 assert.ok(forums.has("court-of-appeal"));
 assert.ok(forums.has("high-court-civil"));

@@ -47,17 +47,28 @@ export function drawMoot(sectorId: string, random = Math.random, previous?: { pr
   const forums = [...new Set(choices.flatMap((entry) => entry.forums))];
   const differentForums = forums.filter((forum) => forum !== previous?.proceeding);
   const proceeding = pick(differentForums.length ? differentForums : forums, random);
+  const side = pick(proceedingFor({ proceeding }).roles, random);
+  if (random() < 0.30) {
+    const variation = pick([
+      "Two people made separate decisions at different times. Evidence that helps establish one element undermines another.",
+      "The parties agree on what happened first. A later intervention leaves them divided about responsibility and the proper outcome.",
+      "A contemporaneous record and a credible witness point in different directions. A missing fact matters to which legal rule applies.",
+      "One party made an assurance and another acted on it. A later discovery changes what each side can prove or seek.",
+    ], random);
+    return { proceeding, side, variation, reference: undefined, scenario: undefined };
+  }
   const applicable = choices.filter((entry) => entry.forums.includes(proceeding));
   const differentCases = applicable.filter((entry) => entry.caseId !== previous?.referenceId);
   const scenario = pick(differentCases.length ? differentCases : applicable, random);
-  const reference = random() < 0.85 ? CURATED_CASES.find((entry) => entry.id === scenario.caseId) : undefined;
+  const reference = CURATED_CASES.find((entry) => entry.id === scenario.caseId);
+  if (!reference) throw new Error("The selected moot has no matching source judgment");
   const variation = pick([
     "Make one contemporary record or digital communication materially ambiguous.",
     "Give both accounts of a decisive event objective support in part.",
     "Add a threshold question or a contested remedy alongside the merits.",
     "Give the weaker party a credible factual distinction from the apparent precedent.",
   ], random);
-  return { proceeding, side: pick(proceedingFor({ proceeding }).roles, random), scenario, reference, variation };
+  return { proceeding, side, scenario, reference, variation };
 }
 
 export function parseBrief(raw: string): Pick<MootProblem, "title" | "facts" | "issues" | "proceeding"> {
