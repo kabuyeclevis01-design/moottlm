@@ -39,6 +39,10 @@ export async function POST(req: NextRequest) {
   const side = body.side ?? (body.problem ? body.problem.side : "appellant");
   const problemSide = body.problem ? body.problem.side : "appellant";
 
+  const ownTag = side === problemSide ? "counsel" : "opposing";
+  const alreadySpoke = body.transcript.some((turn) => turn.speaker === ownTag);
+  const phase = body.phase === "opening" && alreadySpoke ? undefined : body.phase;
+
   const recent = body.transcript.slice(-8).reverse();
   const lastJudge = recent.find((t) => t.speaker === "judge");
   const opponentTag = side === problemSide ? "opposing" : "counsel";
@@ -63,7 +67,7 @@ export async function POST(req: NextRequest) {
     .slice(-16)
     .map((t) => {
       if (t.speaker === "judge") return `THE COURT: ${t.text}`;
-      if (t.speaker === (side === problemSide ? "counsel" : "opposing"))
+      if (t.speaker === ownTag)
         return `YOU PREVIOUSLY SUBMITTED: ${t.text}`;
       return `YOUR OPPONENT: ${t.text}`;
     })
@@ -79,9 +83,9 @@ export async function POST(req: NextRequest) {
   // The phase instruction sits far back in the system prompt; restating it
   // in the final turn is what the model actually acts on.
   const ask =
-    body.phase === "opening"
+    phase === "opening"
       ? `\n\n(This is your OPENING submission: begin "${proceedingFor(body.problem).address}", introduce yourself by name, state for whom you appear and name your assigned role — state the orders you seek, outline your issues, then open your first submission on your strongest authority: name the case or provision, state its ratio, and apply it to these facts. Hard limit: 115 words — count them, and stop at the limit rather than crowding in more points. Choose a second judgment if it helps frame the other issue or distinguish the likely answer.)`
-      : body.phase === "closing-prayers"
+      : phase === "closing-prayers"
         ? "\n\n(This is your CLOSING submission: state the disposition and relief available in this proceeding. Two sentences at most. Do not argue new points.)"
         : "\n\n(It is your turn to speak. Make your submission in two to four sentences, about eighty-five words at most — answer, authority, application, stated once. Ground it in an authority you have not already made the centre of a submission.)";
 
@@ -94,12 +98,12 @@ export async function POST(req: NextRequest) {
           body.problem,
           body.difficulty,
           side,
-          body.phase,
+          phase,
           body.voiceGender
         ) +
         context +
         ledger +
-        (body.phase === "closing-prayers" ? "" : `\n\n${CASE_SUBMISSION_RULE}`),
+        (phase === "closing-prayers" ? "" : `\n\n${CASE_SUBMISSION_RULE}`),
     },
     {
       role: "user",
@@ -116,7 +120,7 @@ export async function POST(req: NextRequest) {
       maxTokens: 400,
       timeoutMs: 20_000,
       signal: req.signal,
-    }, body.phase);
+    }, phase);
     return NextResponse.json({
       ...result,
       side,

@@ -74,6 +74,12 @@ export async function submitWithAuthorities(
   options: ChatOptions,
   phase?: CounselPhase
 ) {
+  if (phase !== "opening") {
+    messages = [...messages, {
+      role: "user",
+      content: "You have already appeared. Begin with your answer, argument or prayer for relief. Omit the opening salutation, your name and the announcement of whom you represent.",
+    }];
+  }
   let result = await chat(messages, options);
   let cited = casesCited(result.content, bundle);
   const target = Math.min(phase === "opening" ? 2 : 1, bundle.filter((entry) => entry.source === "case").length);
@@ -94,7 +100,12 @@ export async function submitWithAuthorities(
     }
   }
 
-  const submission = result.content.trim();
+  const text = result.content.trim();
+  // Models sometimes echo the opening from the transcript despite the turn instruction.
+  const submission = phase === "opening" ? text : text.replace(
+    /^(?:may it please\s+(?:(?:this|the)\s+(?:honou?rable\s+)?(?:court|tribunal)|your\s+(?:worships?|lordships?|ladyships?))\b[\s.,:;!—–-]*)+/i,
+    ""
+  ).replace(/^\p{Ll}/u, (letter) => letter.toUpperCase());
   const named = authoritiesNamedIn(submission, bundle, scope);
   const seen = new Set<string>();
   const authorities = [...[...cited, ...named].map((entry) => ({ ...entry, cited: true })), ...bundle].filter((entry) => {

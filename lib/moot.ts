@@ -138,5 +138,5 @@ export function hearingBody(problem?: MootProblem | null) {
 
 export function proceedingContext(problem?: Pick<MootProblem, "proceeding">) {
   const { forum, stage, roles: [first, second], procedure, address } = proceedingFor(problem);
-  return `Forum: ${forum}. Stage: ${stage}. The parties are the ${first} and the ${second}. The ${first} presents its case first. ${procedure} Formal opening: "${address}."`;
+  return `Forum: ${forum}. Stage: ${stage}. The parties are the ${first} and the ${second}. The ${first} presents its case first. ${procedure} Formal opening, once per advocate on first appearance only: "${address}."`;
 }
