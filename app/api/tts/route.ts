@@ -40,7 +40,9 @@ async function synthesizeRespondent(text: string, apiKey: string, baseUrl: strin
   if (!res.ok) {
     return NextResponse.json(
       { error: "Respondent voice unavailable", providerStatus: res.status },
-      { status: 502, headers: { "Cache-Control": "no-store" } }
+      res.status === 429
+        ? { status: 429, headers: { "Retry-After": res.headers.get("Retry-After") || "60", "Cache-Control": "no-store" } }
+        : { status: 502, headers: { "Cache-Control": "no-store" } }
     );
   }
 

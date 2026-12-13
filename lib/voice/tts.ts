@@ -41,6 +41,11 @@ type Pending = {
  */
 let useRemoteTTS = true;
 let useRemoteRespondentTTS = true;
+let respondentRetryAt = 0;
+
+export function speechRetryDelay(voice?: string) {
+  return voice === RESPONDENT_VOICE ? Math.max(0, respondentRetryAt - Date.now()) : 0;
+}
 const WORKER_START_TIMEOUT_MS = 8_000;
 const WORKER_SPEECH_TIMEOUT_MS = 12_000;
 
@@ -60,6 +65,7 @@ async function speakOneRemote(
   text: string,
   voice?: string
 ): Promise<{ text: string; audio: Float32Array; sampleRate: number }> {
+  if (speechRetryDelay(voice)) throw new Error("Respondent voice is rate limited");
   const res = await fetch("/api/tts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -67,6 +73,11 @@ async function speakOneRemote(
     signal: AbortSignal.timeout(voice === RESPONDENT_VOICE ? 28_000 : 10_000),
   });
 
+  if (res.status === 429 && voice === RESPONDENT_VOICE) {
+    const retry = res.headers.get("Retry-After") || "60";
+    const until = /^\d+$/.test(retry) ? Date.now() + Number(retry) * 1000 : Date.parse(retry);
+    respondentRetryAt = Number.isFinite(until) ? until : Date.now() + 60_000;
+  }
   if (res.status === 501) {
     if (voice === RESPONDENT_VOICE) useRemoteRespondentTTS = false;
     else useRemoteTTS = false;

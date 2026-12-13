@@ -18,7 +18,7 @@ import { MobileSessionNav, type MobileSessionTab } from "./MobileSessionNav";
 import { previousMoot, saveSession } from "@/lib/history";
 import { newId } from "@/lib/ids";
 import type { Authority } from "@/lib/coach/types";
-import { abortAllSpeech, prefetchSpeech, speakAloud, speechSegments, unlockAudio } from "@/lib/voice/tts";
+import { abortAllSpeech, prefetchSpeech, speakAloud, speechRetryDelay, speechSegments, unlockAudio } from "@/lib/voice/tts";
 import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
 
 /**
@@ -560,8 +560,14 @@ export function SimulationSession({
               }
               break;
             } catch {
-              if (++attempts === 1) await sleep(1500);
-              else await waitForRetry("Closing audio paused. Retry to hear the rest of this turn.");
+              const delay = speechRetryDelay(VOICES[speaker]);
+              if (++attempts === 1 && delay <= 65_000) {
+                if (delay) setNotice("The respondent’s voice is temporarily busy. The court will wait and retry.");
+                await sleep(Math.max(1500, delay));
+                if (!ctl.signal.aborted) setNotice("");
+              } else {
+                await waitForRetry("Closing audio paused. Retry to hear the rest of this turn.");
+              }
             }
           }
           if (ctl.signal.aborted) break;
