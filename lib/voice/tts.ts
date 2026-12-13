@@ -296,7 +296,7 @@ function toSpeech(text: string, samples: Float32Array, sampleRate: number): Spee
 }
 
 /** Rough sentence split, for callers that hand over a whole block of text. */
-function speechSegments(text: string, voice?: string): string[] {
+export function speechSegments(text: string, voice?: string): string[] {
   // Preserve context such as "No. 1993" before splitting at punctuation.
   const spoken = normalizeSpokenNumerals(text.trim());
   // A single recording keeps the accent and delivery consistent across the turn.

@@ -8,7 +8,7 @@ import {
   useState,
 } from "react";
 import * as THREE from "three";
-import { synthesizeStream, speakFallback, preloadTTS } from "@/lib/voice/tts";
+import { synthesizeStream, speakAloud, speakFallback, preloadTTS } from "@/lib/voice/tts";
 
 async function collect(stream: AsyncIterable<string>): Promise<string> {
   let out = "";
@@ -431,7 +431,7 @@ export type JudgeAvatarHandle = {
    * form is what the live bench uses: synthesis begins on the first sentence
    * while the model is still writing the rest.
    */
-  say(text: string | AsyncIterable<string>, options?: { delayMs?: number; voice?: string }): Promise<void>;
+  say(text: string | AsyncIterable<string>, options?: { delayMs?: number; voice?: string; requirePlayback?: boolean }): Promise<void>;
   setMood(mood: "neutral" | "happy" | "angry" | "sad"): void;
   stop(): void;
 };
@@ -529,7 +529,7 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
     }, []);
 
     useImperativeHandle(ref, () => ({
-      async say(text: string | AsyncIterable<string>, options?: { delayMs?: number; voice?: string }) {
+      async say(text: string | AsyncIterable<string>, options?: { delayMs?: number; voice?: string; requirePlayback?: boolean }) {
         speechControllerRef.current?.abort();
         const controller = new AbortController();
         speechControllerRef.current = controller;
@@ -542,7 +542,12 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
         // The browser-speech fallback has no streaming equivalent, so collect
         // the stream before handing it over.
         if (!head) {
-          await speakFallback(typeof text === "string" ? text : await collect(text), signal, options?.voice);
+          const line = typeof text === "string" ? text : await collect(text);
+          if (options?.requirePlayback && options.voice) {
+            if (!await speakAloud(line, options.voice, signal)) throw new Error("Judge audio unavailable");
+          } else {
+            await speakFallback(line, signal, options?.voice);
+          }
           return;
         }
         let spokenText = typeof text === "string" ? text : "";
@@ -572,7 +577,8 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
           if (signal.aborted) return;
           console.warn("Judge speech synthesis failed:", err);
           if (!spoke) {
-            if (spokenText.trim()) await speakFallback(spokenText, signal, options?.voice);
+            const played = spokenText.trim() && await speakFallback(spokenText, signal, options?.voice);
+            if (!played && options?.requirePlayback) throw err;
             return;
           }
         }
@@ -591,7 +597,10 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
         while (!signal.aborted && waiting() && Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, 40));
         }
-        if (!signal.aborted && waiting()) head.stopSpeaking();
+        if (!signal.aborted && waiting()) {
+          head.stopSpeaking();
+          if (options?.requirePlayback) throw new Error("Judge playback stalled");
+        }
       },
       setMood(mood: "neutral" | "happy" | "angry" | "sad") {
         try {

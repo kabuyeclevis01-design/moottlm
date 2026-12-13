@@ -230,7 +230,8 @@ export async function POST(req: NextRequest) {
   const ruling = body.phase === "closing-ruling";
   const llmOpts = {
     temperature: ruling ? 0.3 : 0.8,
-    maxTokens: ruling ? 800 : 200,
+    maxTokens: ruling ? 1200 : 200,
+    requireComplete: ruling,
     signal: req.signal,
   };
   const start = Date.now();

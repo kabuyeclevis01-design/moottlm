@@ -18,7 +18,7 @@ import { MobileSessionNav, type MobileSessionTab } from "./MobileSessionNav";
 import { previousMoot, saveSession } from "@/lib/history";
 import { newId } from "@/lib/ids";
 import type { Authority } from "@/lib/coach/types";
-import { abortAllSpeech, prefetchSpeech, speakAloud, unlockAudio } from "@/lib/voice/tts";
+import { abortAllSpeech, prefetchSpeech, speakAloud, speechSegments, unlockAudio } from "@/lib/voice/tts";
 import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
 
 /**
@@ -186,6 +186,7 @@ export function SimulationSession({
   const [currentSpeaker, setCurrentSpeaker] = useState<BenchSpeaker | null>(null);
   const [subtitle, setSubtitle] = useState("");
   const [elapsed, setElapsed] = useState(0);
+  const [retryClosing, setRetryClosing] = useState<(() => void) | null>(null);
   const [notice, setNotice] = useState("");
   // The line the clerk is speaking, shown while his voice is heard. He opens
   // the sitting and announces its close; the rest of the court never uses it.
@@ -353,6 +354,22 @@ export function SimulationSession({
     const openingLine = `All rise. The ${hearingBody(problem)} is in session.`;
     const closingLine = "All rise. This session is adjourned.";
 
+    // A failed closing remains pending. The user can retry after an outage or rise early.
+    const waitForRetry = async (message: string) => {
+      if (ctl.signal.aborted) return;
+      setNotice(message);
+      await new Promise<void>((resolve) => {
+        const resume = () => {
+          ctl.signal.removeEventListener("abort", resume);
+          resolve();
+        };
+        ctl.signal.addEventListener("abort", resume, { once: true });
+        setRetryClosing(() => resume);
+      });
+      setRetryClosing(null);
+      setNotice("");
+    };
+
     let fails = 0;
     let retried = false;
     // How many exchanges of the ordered schedule have been spoken (or skipped).
@@ -417,21 +434,10 @@ export function SimulationSession({
     setClerkLine(null);
     if (!runningRef.current) return;
 
-    for (
-      let turn = 0;
-      turn < MAX_TURNS + closingPlan.length && runningRef.current;
-      turn++
-    ) {
-      const elapsed = Date.now() - t0;
-      // The hard cap applies only to the main exchanges; once the closing
-      // sequence has begun it always runs to the ruling, even if a slow
-      // provider pushes the sitting past the ten minutes.
-      if (closing === -1 && elapsed > SITTING_MS) {
-        setNotice("The court rises — the ten minutes allowed for this sitting are up.");
-        break;
-      }
-      if (closing === -1 && (elapsed > SITTING_MS - CLOSING_MS || mainStep >= MAX_TURNS)) {
+    while (!ctl.signal.aborted) {
+      if (closing === -1 && (Date.now() - t0 >= SITTING_MS - CLOSING_MS || mainStep >= MAX_TURNS)) {
         closing = 0;
+        retried = false;
       }
       if (closing >= closingPlan.length) break;
 
@@ -464,10 +470,21 @@ export function SimulationSession({
       }
       pendingTurn = null;
       const turn = await fetched;
-      if (!runningRef.current) break;
-
-      if (!turn) {
+      if (ctl.signal.aborted) break;
+      const clean = turn?.text.replace(HEAR_OPPOSING, "").trim();
+      if (!turn || !clean) {
+        if (closing >= 0) {
+          if (retried) await waitForRetry("The closing turn could not be prepared. Retry to continue from here.");
+          else await sleep(1500);
+          retried = true;
+          continue;
+        }
         if (++fails >= 3) {
+          if (useSession.getState().transcript.length) {
+            closing = 0;
+            retried = false;
+            continue;
+          }
           setNotice("The sitting ended early — the court could not be reached.");
           break;
         }
@@ -477,13 +494,7 @@ export function SimulationSession({
           continue;
         }
         retried = false;
-        // A closing step that never lands is skipped, not reassigned; a main
-        // step that fails surrenders its slot in the schedule.
-        if (closing >= 0) {
-          closing++;
-        } else {
-          mainStep++;
-        }
+        mainStep++;
         continue;
       }
       fails = 0;
@@ -492,61 +503,78 @@ export function SimulationSession({
       // Both sides' bundles build the authorities panel as the hearing runs.
       if (turn.authorities.length) addAuthorities(turn.authorities);
 
-      const clean = turn.text.replace(HEAR_OPPOSING, "").trim();
-      if (clean) {
-        setSubtitle(clean);
-        addEntry({
-          speaker: (speaker === "judge"
-            ? "judge"
-            : roles[speaker === "first" ? 0 : 1] === problem.side
-              ? "counsel"
-              : "opposing") as Speaker,
-          text: clean,
-          at: Date.now(),
-        });
-        // Warm the next turn while this one is spoken. The model's answer and
-        // the next speaker's first clip then land during the current speech,
-        // so the pause at the full stop that ends this turn stays short.
-        if (
-          runningRef.current &&
-          closing === -1 &&
-          mainStep + 1 < MAX_TURNS &&
-          Date.now() - t0 < SITTING_MS - CLOSING_MS - 15_000
-        ) {
-          const next = planTurn(-1, mainStep + 1);
-          if (next) {
-            const result = fetchTurn({
-              ...next,
-              sectorId,
-              difficulty,
-              problem,
-              transcript: useSession.getState().transcript,
-              scope: sessionId,
-              signal: ctl.signal,
-            }).then((res) => {
-              if (res && runningRef.current) {
-                const nextText = res.text.replace(HEAR_OPPOSING, "").trim();
-                if (nextText) prefetchSpeech(nextText, VOICES[next.speaker]);
-              }
-              return res;
-            });
-            pendingTurn = { closing: -1, mainStep: mainStep + 1, result };
-          }
+      setSubtitle(clean);
+      addEntry({
+        speaker: (speaker === "judge"
+          ? "judge"
+          : roles[speaker === "first" ? 0 : 1] === problem.side
+            ? "counsel"
+            : "opposing") as Speaker,
+        text: clean,
+        at: Date.now(),
+      });
+      // Warm the next turn while this one is spoken. The model's answer and
+      // the next speaker's first clip then land during the current speech,
+      // so the pause at the full stop that ends this turn stays short.
+      if (
+        runningRef.current &&
+        closing === -1 &&
+        mainStep + 1 < MAX_TURNS &&
+        Date.now() - t0 < SITTING_MS - CLOSING_MS - 15_000
+      ) {
+        const next = planTurn(-1, mainStep + 1);
+        if (next) {
+          const result = fetchTurn({
+            ...next,
+            sectorId,
+            difficulty,
+            problem,
+            transcript: useSession.getState().transcript,
+            scope: sessionId,
+            signal: ctl.signal,
+          }).then((res) => {
+            if (res && runningRef.current) {
+              const nextText = res.text.replace(HEAR_OPPOSING, "").trim();
+              if (nextText) prefetchSpeech(nextText, VOICES[next.speaker]);
+            }
+            return res;
+          });
+          pendingTurn = { closing: -1, mainStep: mainStep + 1, result };
         }
-        // A deliberate beat before every turn, so one speaker's tail can
-        // never bleed into the next speaker's opening. The next turn has
-        // already been fetched and warmed above, so this costs only room tone.
-        await sleep(TURN_GAP_MS);
-        if (!runningRef.current) break;
+      }
+      // A deliberate beat before every turn, so one speaker's tail can
+      // never bleed into the next speaker's opening. The next turn has
+      // already been fetched and warmed above, so this costs only room tone.
+      await sleep(TURN_GAP_MS);
+      if (!runningRef.current) break;
+      if (closing >= 0) {
+        // Keep one cursor through the recorded turn so retries never repeat its opening.
+        for (const line of speechSegments(clean, VOICES[speaker])) {
+          let attempts = 0;
+          while (!ctl.signal.aborted) {
+            try {
+              if (speaker === "judge" && judgeRef.current) {
+                await judgeRef.current.say(line, { voice: VOICES.judge, requirePlayback: true });
+              } else if (!await speakAloud(line, VOICES[speaker], ctl.signal)) {
+                throw new Error("Closing audio unavailable");
+              }
+              break;
+            } catch {
+              if (++attempts === 1) await sleep(1500);
+              else await waitForRetry("Closing audio paused. Retry to hear the rest of this turn.");
+            }
+          }
+          if (ctl.signal.aborted) break;
+        }
+        if (ctl.signal.aborted) break;
+      } else {
         try {
           await speak(speaker, clean);
         } catch (err) {
-          // A TTS failure must not kill the sitting — the submission is
-          // already on the record, so carry on to the next turn silently.
           console.warn("Simulation TTS failed:", err);
         }
-        if (closing === -1) mainStep++;
       }
+      if (closing === -1) mainStep++;
       if (closing >= 0) {
         closing++;
         if (phase === "closing-ruling") {
@@ -707,6 +735,11 @@ export function SimulationSession({
           </div>
 
           <div className="absolute inset-x-0 bottom-[max(1.5rem,env(safe-area-inset-bottom))] flex flex-col items-center gap-3 px-4 sm:bottom-6 sm:px-6">
+            {retryClosing && phaseKey === "running" && (
+              <button className="rounded-full bg-amber-500 px-4 py-2 text-stone-950" onClick={() => { unlockAudio(); retryClosing(); }}>
+                Retry closing turn
+              </button>
+            )}
             {notice && (
               <p className="max-w-xs rounded-md bg-stone-900/80 px-3 py-1.5 text-center text-xs text-stone-400 sm:max-w-none">
                 {notice}

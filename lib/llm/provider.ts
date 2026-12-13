@@ -14,6 +14,7 @@ export type ChatOptions = {
   temperature?: number;
   maxTokens?: number;
   jsonMode?: boolean;
+  requireComplete?: boolean;
   /** Caller-controlled cancellation (request aborted, session ended). */
   signal?: AbortSignal;
   /** Per-provider attempt budget. Default 15s. */
@@ -185,7 +186,12 @@ export async function chat(
           continue; // rate limited or misconfigured — try next model/provider
         }
         const data = await res.json();
-        const content = data.choices?.[0]?.message?.content;
+        const choice = data.choices?.[0];
+        if (opts.requireComplete && choice?.finish_reason === "length") {
+          lastError = new LLMError(`${p.id} ${model}: incomplete completion`);
+          continue;
+        }
+        const content = choice?.message?.content;
         // Whitespace-only counts as empty: a reasoning model whose whole budget
         // went to hidden thinking returns 200 with content "", and handing that
         // back as success is how the courtroom went silent with a "could not be
