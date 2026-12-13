@@ -120,7 +120,7 @@ export async function POST(req: NextRequest) {
       maxTokens: 400,
       timeoutMs: 20_000,
       signal: req.signal,
-    }, phase);
+    }, phase, body.transcript.at(-1)?.speaker === "judge");
     return NextResponse.json({
       ...result,
       side,

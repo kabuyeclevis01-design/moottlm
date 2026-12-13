@@ -72,7 +72,8 @@ export async function submitWithAuthorities(
   bundle: Authority[],
   scope: string | null,
   options: ChatOptions,
-  phase?: CounselPhase
+  phase: CounselPhase | undefined,
+  invitedByBench: boolean
 ) {
   if (phase !== "opening") {
     messages = [...messages, {
@@ -100,12 +101,14 @@ export async function submitWithAuthorities(
     }
   }
 
-  const text = result.content.trim();
+  const acknowledge = invitedByBench && Math.random() < 0.7;
+  const text = result.content.trim().replace(/^(?:much obliged,?\s+my lord\b[\s.,:;!—–-]*)+/i, "");
   // Models sometimes echo the opening from the transcript despite the turn instruction.
-  const submission = phase === "opening" ? text : text.replace(
+  const argument = phase === "opening" && !acknowledge ? text : text.replace(
     /^(?:may it please\s+(?:(?:this|the)\s+(?:honou?rable\s+)?(?:court|tribunal)|your\s+(?:worships?|lordships?|ladyships?))\b[\s.,:;!—–-]*)+/i,
     ""
   ).replace(/^\p{Ll}/u, (letter) => letter.toUpperCase());
+  const submission = acknowledge ? `Much obliged, my Lord. ${argument}` : argument;
   const named = authoritiesNamedIn(submission, bundle, scope);
   const seen = new Set<string>();
   const authorities = [...[...cited, ...named].map((entry) => ({ ...entry, cited: true })), ...bundle].filter((entry) => {
