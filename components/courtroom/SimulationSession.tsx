@@ -186,6 +186,7 @@ export function SimulationSession({
   const [currentSpeaker, setCurrentSpeaker] = useState<BenchSpeaker | null>(null);
   const [subtitle, setSubtitle] = useState("");
   const [elapsed, setElapsed] = useState(0);
+  const [readClosing, setReadClosing] = useState<(() => void) | null>(null);
   const [retryClosing, setRetryClosing] = useState<(() => void) | null>(null);
   const [notice, setNotice] = useState("");
   // The line the clerk is speaking, shown while his voice is heard. He opens
@@ -355,19 +356,23 @@ export function SimulationSession({
     const closingLine = "All rise. This session is adjourned.";
 
     // A failed closing remains pending. The user can retry after an outage or rise early.
-    const waitForRetry = async (message: string) => {
+    const waitForRetry = async (message: string, allowReading = false) => {
       if (ctl.signal.aborted) return;
       setNotice(message);
-      await new Promise<void>((resolve) => {
-        const resume = () => {
-          ctl.signal.removeEventListener("abort", resume);
-          resolve();
+      const read = await new Promise<boolean>((resolve) => {
+        const finish = (read: boolean) => {
+          ctl.signal.removeEventListener("abort", retry);
+          resolve(read);
         };
-        ctl.signal.addEventListener("abort", resume, { once: true });
-        setRetryClosing(() => resume);
+        const retry = () => finish(false);
+        ctl.signal.addEventListener("abort", retry, { once: true });
+        setRetryClosing(() => retry);
+        if (allowReading) setReadClosing(() => () => finish(true));
       });
       setRetryClosing(null);
+      setReadClosing(null);
       setNotice("");
+      return read;
     };
 
     let fails = 0;
@@ -566,7 +571,10 @@ export function SimulationSession({
                 await sleep(Math.max(1500, delay));
                 if (!ctl.signal.aborted) setNotice("");
               } else {
-                await waitForRetry("Closing audio paused. Retry to hear the rest of this turn.");
+                const message = delay > 65_000
+                  ? `The respondent’s voice is unavailable until about ${new Date(Date.now() + delay).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. You can read the closing submission on screen.`
+                  : "Closing audio paused. Retry to hear the rest of this turn.";
+                if (await waitForRetry(message, VOICES[speaker] === RESPONDENT_VOICE)) break;
               }
             }
           }
@@ -744,6 +752,11 @@ export function SimulationSession({
             {retryClosing && phaseKey === "running" && (
               <button className="rounded-full bg-amber-500 px-4 py-2 text-stone-950" onClick={() => { unlockAudio(); retryClosing(); }}>
                 Retry closing turn
+              </button>
+            )}
+            {readClosing && phaseKey === "running" && (
+              <button className="rounded-full bg-stone-800 px-4 py-2 text-stone-100" onClick={readClosing}>
+                I’ve read this closing. Continue
               </button>
             )}
             {notice && (
