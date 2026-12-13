@@ -13,7 +13,8 @@ import {
   LLMError,
   attemptSignal,
   configuredProviders,
-  requestBody,
+  requestCompletion,
+  NO_PROVIDER,
   type ChatMessage,
   type ChatOptions,
 } from "./provider";
@@ -67,7 +68,7 @@ async function* readDeltas(
           if (!payload || payload === "[DONE]") continue;
           try {
             const parsed = JSON.parse(payload);
-            const delta = parsed.choices?.[0]?.delta?.content;
+            const delta = parsed.choices?.[0]?.delta?.content ?? parsed.response;
             if (typeof delta === "string" && delta) yield delta;
           } catch {
             // A partial or non-JSON keepalive frame — skip it rather than
@@ -97,7 +98,7 @@ export async function* chatStream(
   const providers = configuredProviders(opts.only);
   if (providers.length === 0) {
     throw new LLMError(
-      "No LLM provider configured. Set GROQ_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY in .env.local"
+      NO_PROVIDER
     );
   }
 
@@ -108,15 +109,7 @@ export async function* chatStream(
       let emitted = "";
       const cite = createCitationNormalizer();
       try {
-        const res = await fetch(`${p.baseUrl}/chat/completions`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${process.env[p.apiKeyEnv]}`,
-          },
-          body: requestBody(p, messages, opts, true, model),
-          signal: attempt.signal,
-        });
+        const res = await requestCompletion(p, messages, opts, true, model, attempt.signal);
         if (!res.ok) {
           lastError = new LLMError(`${p.id} ${res.status}: ${await res.text()}`);
           continue;

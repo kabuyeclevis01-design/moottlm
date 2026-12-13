@@ -24,16 +24,14 @@ export type ChatOptions = {
   only?: ProviderId[];
 };
 
-export type ProviderId = "groq" | "gemini" | "openrouter";
+export type ProviderId = "groq" | "gemini" | "openrouter" | "cloudflare";
 
 /** Default per-attempt timeout. A judge that never answers is worse than one
  *  that fails over: without this a hung provider hung the whole bench. */
 const DEFAULT_TIMEOUT_MS = 15_000;
 
-type ProviderConfig = {
-  id: ProviderId;
-  baseUrl: string;
-  apiKeyEnv: string;
+type HttpProvider = { id: Exclude<ProviderId, "cloudflare">; baseUrl: string; apiKeyEnv: string };
+type ProviderConfig = (HttpProvider | { id: "cloudflare" }) & {
   model: string;
   /**
    * Model ids tried, in order, when the primary fails — a free-tier model's
@@ -47,7 +45,7 @@ type ProviderConfig = {
 const geminiBaseUrl = process.env.GOOGLE_GEMINI_BASE_URL?.trim().replace(/\/+$/, "");
 const openRouterBaseUrl = process.env.OPENROUTER_BASE_URL?.trim().replace(/\/+$/, "");
 
-const PROVIDERS: ProviderConfig[] = [
+const PROVIDERS: (HttpProvider & ProviderConfig)[] = [
   {
     id: "groq",
     baseUrl: "https://api.groq.com/openai/v1",
@@ -76,9 +74,26 @@ const PROVIDERS: ProviderConfig[] = [
   },
 ];
 
+// OpenNext stores bindings in a request-scoped context. Read it inside the
+// request so builds, local Next.js and Netlify can use their existing providers.
+type WorkersAi = {
+  run(model: string, inputs: Record<string, unknown>, options: { signal: AbortSignal; returnRawResponse: true }): Promise<Response>;
+};
+function workersAi(): WorkersAi | undefined {
+  const globals = globalThis as typeof globalThis & {
+    [key: symbol]: { env?: { AI?: WorkersAi } } | undefined;
+  };
+  return globals[Symbol.for("__cloudflare-context__")]?.env?.AI;
+}
+
+export const NO_PROVIDER = "No text provider is available. Configure the Worker’s AI binding or a server-side model API key.";
+
 export function configuredProviders(only?: ProviderId[]): ProviderConfig[] {
   const preferred = process.env.LLM_PROVIDER || (openRouterBaseUrl ? "openrouter" : undefined);
-  let available = PROVIDERS.filter((p) => process.env[p.apiKeyEnv]);
+  let available: ProviderConfig[] = PROVIDERS.filter((p) => process.env[p.apiKeyEnv]);
+  if (workersAi()) {
+    available.unshift({ id: "cloudflare", model: "@cf/meta/llama-3.3-70b-instruct-fp8-fast" });
+  }
   if (only?.length) {
     const restricted = available.filter((p) => only.includes(p.id));
     // Never strand a caller with nothing: an unavailable preference falls
@@ -102,7 +117,7 @@ const REASONING_MODEL = /gpt-oss|gemini-2\.[5-9]|gemini-[3-9]|deepseek-r1/i;
 const REASONING_HEADROOM = 2048;
 
 /** Body shared by the buffered and streaming paths. */
-export function requestBody(
+function requestBody(
   p: ProviderConfig,
   messages: ChatMessage[],
   opts: ChatOptions,
@@ -110,13 +125,27 @@ export function requestBody(
   model: string = p.model
 ) {
   const maxTokens = opts.maxTokens ?? 1024;
-  return JSON.stringify({
-    model,
+  return {
     messages,
     temperature: opts.temperature ?? 0.7,
     max_tokens: REASONING_MODEL.test(model) ? maxTokens + REASONING_HEADROOM : maxTokens,
     ...(opts.jsonMode ? { response_format: { type: "json_object" } } : {}),
     ...(stream ? { stream: true } : {}),
+  };
+}
+
+export function requestCompletion(p: ProviderConfig, messages: ChatMessage[], opts: ChatOptions, stream: boolean, model: string, signal: AbortSignal) {
+  const body = requestBody(p, messages, opts, stream, model);
+  if (p.id === "cloudflare") {
+    const ai = workersAi();
+    if (!ai) throw new LLMError(NO_PROVIDER);
+    return ai.run(model, body, { signal, returnRawResponse: true });
+  }
+  return fetch(`${p.baseUrl}/chat/completions`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env[p.apiKeyEnv]}` },
+    body: JSON.stringify({ model, ...body }),
+    signal,
   });
 }
 
@@ -160,7 +189,7 @@ export async function chat(
   const providers = configuredProviders(opts.only);
   if (providers.length === 0) {
     throw new LLMError(
-      "No LLM provider configured. Set GROQ_API_KEY, GEMINI_API_KEY or OPENROUTER_API_KEY in .env.local"
+      NO_PROVIDER
     );
   }
 
@@ -169,15 +198,7 @@ export async function chat(
     for (const model of [p.model, ...(p.fallbacks ?? [])]) {
       const attempt = attemptSignal(opts);
       try {
-        const res = await fetch(`${p.baseUrl}/chat/completions`, {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${process.env[p.apiKeyEnv]}`,
-          },
-          body: requestBody(p, messages, opts, false, model),
-          signal: attempt.signal,
-        });
+        const res = await requestCompletion(p, messages, opts, false, model, attempt.signal);
         if (!res.ok) {
           lastError = new LLMError(`${p.id} ${res.status}: ${await res.text()}`);
           // The chain overwrites lastError as it falls through, so without this
@@ -191,7 +212,8 @@ export async function chat(
           lastError = new LLMError(`${p.id} ${model}: incomplete completion`);
           continue;
         }
-        const content = choice?.message?.content;
+        const output = choice?.message?.content ?? (p.id === "cloudflare" ? data.response : undefined);
+        const content = opts.jsonMode && output && typeof output === "object" ? JSON.stringify(output) : output;
         // Whitespace-only counts as empty: a reasoning model whose whole budget
         // went to hidden thinking returns 200 with content "", and handing that
         // back as success is how the courtroom went silent with a "could not be
