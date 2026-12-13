@@ -37,7 +37,12 @@ async function synthesizeRespondent(text: string, apiKey: string, baseUrl: strin
       }),
     }
   );
-  if (!res.ok) throw new Error(`Gemini TTS returned ${res.status}`);
+  if (!res.ok) {
+    return NextResponse.json(
+      { error: "Respondent voice unavailable", providerStatus: res.status },
+      { status: 502, headers: { "Cache-Control": "no-store" } }
+    );
+  }
 
   const result: {
     steps?: { type: string; content?: { type: string; mime_type?: string; data?: string }[] }[];
@@ -82,7 +87,9 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Respondent voice unavailable" }, { status: 501 });
     }
     try {
-      return await synthesizeRespondent(body.text, geminiKey, gateway || "https://generativelanguage.googleapis.com", req.signal);
+      const response = await synthesizeRespondent(body.text, geminiKey, gateway || "https://generativelanguage.googleapis.com", req.signal);
+      if (!response.ok) response.headers.set("X-Speech-Provider", gateway ? "gateway" : "google");
+      return response;
     } catch (err) {
       console.warn("[TTS API] Respondent synthesis failed:", err);
       return NextResponse.json({ error: "Respondent voice unavailable" }, { status: 502 });
