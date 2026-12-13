@@ -11,7 +11,7 @@ export const dynamic = "force-dynamic";
 const CODA_VOICES = new Set(["marlu", "astra", "godfrey", "orion", "belle", "baobab", "frost", "lintel"]);
 const ARCANA_VOICES = new Set(["moyo_david"]);
 
-async function synthesizeRespondent(text: string, apiKey: string, baseUrl: string, signal: AbortSignal) {
+async function synthesizeRespondent(text: string, apiKey: string, baseUrl: string, signal: AbortSignal, model: string) {
   const res = await fetch(
     `${baseUrl.replace(/\/+$/, "").replace(/\/v1beta$/, "")}/v1beta/interactions`,
     {
@@ -19,7 +19,7 @@ async function synthesizeRespondent(text: string, apiKey: string, baseUrl: strin
       headers: { "x-goog-api-key": apiKey, "Content-Type": "application/json" },
       signal: AbortSignal.any([signal, AbortSignal.timeout(25_000)]),
       body: JSON.stringify({
-        model: "gemini-3.8-flash-lite-tts",
+        model,
         store: false,
         input: [{
           type: "user_input",
@@ -89,7 +89,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Respondent voice unavailable" }, { status: 501 });
     }
     try {
-      const response = await synthesizeRespondent(body.text, geminiKey, gateway || "https://generativelanguage.googleapis.com", req.signal);
+      const base = gateway || "https://generativelanguage.googleapis.com";
+      let response = await synthesizeRespondent(body.text, geminiKey, base, req.signal, "gemini-3.8-flash-lite-tts");
+      if (response.status === 429 && !req.signal.aborted) {
+        // Both models accept the same Kore voice and accent direction. Only one clip reaches playback.
+        const backup = await synthesizeRespondent(body.text, geminiKey, base, req.signal, "gemini-3.8-flash-tts");
+        if (backup.ok || backup.status === 429) response = backup;
+      }
       if (!response.ok) response.headers.set("X-Speech-Provider", gateway ? "gateway" : "google");
       return response;
     } catch (err) {

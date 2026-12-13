@@ -98,18 +98,20 @@ export function CourtroomSession({
   // Frost is the bench across both courtrooms; godfrey belongs to the clerk.
   const [judgeVoice, setJudgeVoice] = useState("frost");
   const [opposingVoice, setOpposingVoice] = useState("lintel");
+  const [pendingReply, setPendingReply] = useState<{ text?: string } | null>(null);
   const [openingAttempt, setOpeningAttempt] = useState<MootProblem | null>(null);
   const proceeding = proceedingFor(problem);
   const otherRole = opposingRole(problem);
   const canChooseVoice = Boolean(problem && otherRole !== "respondent");
   const needsOpposingOpening = Boolean(problem && problem.side === proceeding.roles[1] &&
     !transcript.length && openingAttempt !== problem);
-  const canAddress = Boolean(problem && !needsOpposingOpening);
+  const canAddress = Boolean(problem && !needsOpposingOpening && !pendingReply);
   /** Which room the phone is looking at; desktop renders all three at once. */
   const [mobileTab, setMobileTab] = useState<MobileSessionTab>("court");
   const sector = getSector(sectorId);
 
   useLayoutEffect(() => {
+    setPendingReply(null);
     startSession(sessionId, sectorId, difficulty);
   }, [sessionId, sectorId, difficulty, startSession]);
 
@@ -310,52 +312,45 @@ export function CourtroomSession({
   /**
    * Fetch opposing counsel's submission and put it on the record.
    */
-  const fetchOpposing: () => Promise<void> = useCallback(async () => {
+  const fetchOpposing = useCallback(async (recordedText?: string) => {
     setOpposingPending(true);
     abortRef.current = false;
     const controller = new AbortController();
     abortControllerRef.current = controller;
     const currentProblem = useSession.getState().problem;
-    const voice = opposingRole(currentProblem) === "respondent" ? RESPONDENT_VOICE : opposingVoice;
+    const role = opposingRole(currentProblem);
+    const voice = role === "respondent" ? RESPONDENT_VOICE : opposingVoice;
+    let text = recordedText;
     try {
-      const res = await fetch("/api/opposing", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          sectorId,
-          difficulty,
-          scope: sessionId,
-          problem: currentProblem ?? undefined,
-          transcript: useSession.getState().transcript,
-        }),
-      });
-      const data = await res.json();
-      if (res.ok && data.submission) {
-        // Let the bench's last words clear before the other side rises.
+      if (!text) {
+        const res = await fetch("/api/opposing", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(45_000)]),
+          body: JSON.stringify({ sectorId, difficulty, scope: sessionId, problem: currentProblem, transcript: useSession.getState().transcript }),
+        });
+        if (!res.ok) throw new Error("Submission unavailable");
+        const data = await res.json();
+        if (typeof data.submission !== "string" || !data.submission.trim()) throw new Error("Empty submission");
         await new Promise((r) => setTimeout(r, SUBMISSION_GAP_MS));
         if (controller.signal.aborted) return;
-        addEntry({ speaker: "opposing", text: data.submission, at: Date.now() });
-        // Opposing counsel argues from the same bundle; the panel keeps every
-        // authority either side has been grounded in.
+        text = data.submission.trim() as string;
+        addEntry({ speaker: "opposing", text, at: Date.now() });
         if (Array.isArray(data.authorities)) addAuthorities(data.authorities);
-        // Opposing counsel is audible like every other speaker. The
-        // submission is already on the record, so a TTS failure just means
-        // a silent reply — the moot continues either way.
-        try {
-          setStatus("counsel-speaking", `Counsel for the ${opposingRole(currentProblem)} submits`);
-          setStreamingReply(data.submission);
-          await speakAloud(data.submission, voice, controller.signal);
-        } catch {
-        } finally {
-          setStreamingReply("");
-          setStatus("idle");
-        }
       }
+      setStatus("counsel-speaking", `Counsel for the ${role} submits`);
+      setStreamingReply(text);
+      const played = await speakAloud(text, voice, controller.signal);
+      if (!played && voice === RESPONDENT_VOICE) throw new Error("Respondent audio unavailable");
+      if (!controller.signal.aborted) setPendingReply(null);
     } catch {
-      // The moot continues without them; the bench simply returns to counsel.
+      if (!controller.signal.aborted) setPendingReply({ text });
     } finally {
       setOpposingPending(false);
+      if (!controller.signal.aborted) {
+        setStreamingReply("");
+        setStatus("idle");
+      }
     }
   }, [sectorId, sessionId, difficulty, addEntry, addAuthorities, setOpposingPending, setStatus, opposingVoice]);
 
@@ -658,7 +653,19 @@ export function CourtroomSession({
                 Open for the {problem.side} with “{proceeding.address}…”
               </p>
             )}
-            {needsOpposingOpening ? (
+            {pendingReply ? (
+              <div className="flex max-w-xl flex-col items-center gap-2 rounded-lg bg-stone-950/90 p-3 text-sm text-stone-200">
+                <p className="max-h-32 overflow-y-auto">{pendingReply.text || `Counsel for the ${otherRole} is still due to speak.`}</p>
+                <button disabled={busy} className="rounded-full bg-amber-500 px-4 py-2 text-stone-950" onClick={async () => {
+                  if (busyRef.current) return;
+                  busyRef.current = true;
+                  unlockAudio();
+                  setStatus("thinking", "Waiting for counsel…");
+                  try { await fetchOpposing(pendingReply.text); } finally { busyRef.current = false; }
+                }}>Retry counsel’s turn</button>
+                {pendingReply.text && <button disabled={busy} onClick={() => setPendingReply(null)}>I’ve read this submission. Continue</button>}
+              </div>
+            ) : needsOpposingOpening ? (
               <button
                 onClick={() => void hearOpening()}
                 disabled={busy}

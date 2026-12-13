@@ -186,8 +186,8 @@ export function SimulationSession({
   const [currentSpeaker, setCurrentSpeaker] = useState<BenchSpeaker | null>(null);
   const [subtitle, setSubtitle] = useState("");
   const [elapsed, setElapsed] = useState(0);
-  const [readClosing, setReadClosing] = useState<(() => void) | null>(null);
-  const [retryClosing, setRetryClosing] = useState<(() => void) | null>(null);
+  const [readTurn, setReadTurn] = useState<(() => void) | null>(null);
+  const [retryTurn, setRetryTurn] = useState<(() => void) | null>(null);
   const [notice, setNotice] = useState("");
   // The line the clerk is speaking, shown while his voice is heard. He opens
   // the sitting and announces its close; the rest of the court never uses it.
@@ -366,11 +366,11 @@ export function SimulationSession({
         };
         const retry = () => finish(false);
         ctl.signal.addEventListener("abort", retry, { once: true });
-        setRetryClosing(() => retry);
-        if (allowReading) setReadClosing(() => () => finish(true));
+        setRetryTurn(() => retry);
+        if (allowReading) setReadTurn(() => () => finish(true));
       });
-      setRetryClosing(null);
-      setReadClosing(null);
+      setRetryTurn(null);
+      setReadTurn(null);
       setNotice("");
       return read;
     };
@@ -440,7 +440,9 @@ export function SimulationSession({
     if (!runningRef.current) return;
 
     while (!ctl.signal.aborted) {
-      if (closing === -1 && (Date.now() - t0 >= SITTING_MS - CLOSING_MS || mainStep >= MAX_TURNS)) {
+      // Finish the opening exchange and any handover to the second advocate before closing.
+      const canBeginClosing = mainStep > 4 && scheduledSpeaker(mainStep) !== "second";
+      if (closing === -1 && canBeginClosing && (Date.now() - t0 >= SITTING_MS - CLOSING_MS || mainStep >= MAX_TURNS)) {
         closing = 0;
         retried = false;
       }
@@ -478,8 +480,8 @@ export function SimulationSession({
       if (ctl.signal.aborted) break;
       const clean = turn?.text.replace(HEAR_OPPOSING, "").trim();
       if (!turn || !clean) {
-        if (closing >= 0) {
-          if (retried) await waitForRetry("The closing turn could not be prepared. Retry to continue from here.");
+        if (closing >= 0 || speaker === "second") {
+          if (retried) await waitForRetry("This turn could not be prepared. Retry to continue from here.");
           else await sleep(1500);
           retried = true;
           continue;
@@ -552,7 +554,7 @@ export function SimulationSession({
       // already been fetched and warmed above, so this costs only room tone.
       await sleep(TURN_GAP_MS);
       if (!runningRef.current) break;
-      if (closing >= 0) {
+      if (closing >= 0 || speaker === "second") {
         // Keep one cursor through the recorded turn so retries never repeat its opening.
         for (const line of speechSegments(clean, VOICES[speaker])) {
           let attempts = 0;
@@ -572,8 +574,8 @@ export function SimulationSession({
                 if (!ctl.signal.aborted) setNotice("");
               } else {
                 const message = delay > 65_000
-                  ? `The respondent’s voice is unavailable until about ${new Date(Date.now() + delay).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. You can read the closing submission on screen.`
-                  : "Closing audio paused. Retry to hear the rest of this turn.";
+                  ? `The respondent’s voice is unavailable until about ${new Date(Date.now() + delay).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. You can read the submission on screen.`
+                  : "Audio paused. Retry to hear the rest of this turn.";
                 if (await waitForRetry(message, VOICES[speaker] === RESPONDENT_VOICE)) break;
               }
             }
@@ -749,14 +751,14 @@ export function SimulationSession({
           </div>
 
           <div className="absolute inset-x-0 bottom-[max(1.5rem,env(safe-area-inset-bottom))] flex flex-col items-center gap-3 px-4 sm:bottom-6 sm:px-6">
-            {retryClosing && phaseKey === "running" && (
-              <button className="rounded-full bg-amber-500 px-4 py-2 text-stone-950" onClick={() => { unlockAudio(); retryClosing(); }}>
-                Retry closing turn
+            {retryTurn && phaseKey === "running" && (
+              <button className="rounded-full bg-amber-500 px-4 py-2 text-stone-950" onClick={() => { unlockAudio(); retryTurn(); }}>
+                Retry turn
               </button>
             )}
-            {readClosing && phaseKey === "running" && (
-              <button className="rounded-full bg-stone-800 px-4 py-2 text-stone-100" onClick={readClosing}>
-                I’ve read this closing. Continue
+            {readTurn && phaseKey === "running" && (
+              <button className="rounded-full bg-stone-800 px-4 py-2 text-stone-100" onClick={readTurn}>
+                I’ve read this submission. Continue
               </button>
             )}
             {notice && (
