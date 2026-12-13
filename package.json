@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev --webpack",
+    "prebuild": "node scripts/cloudflare-worker-name.mjs",
     "build": "next build --webpack",
     "start": "next start",
     "lint": "eslint",
