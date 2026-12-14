@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { normalizeSpokenNumerals } from "@/lib/llm/text";
+import { alignedRimeAudio } from "@/lib/voice/rime-alignment";
 import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
 
 export const runtime = "nodejs";
@@ -61,6 +62,43 @@ async function synthesizeRespondent(text: string, apiKey: string, baseUrl: strin
   });
 }
 
+// The preview endpoint returns raw mono PCM. Wrap it for browser decoding.
+async function synthesizeKorePreview(text: string, key: string, base: string, signal: AbortSignal) {
+  const response = await fetch(base.replace(/\/+$/, "").replace(/\/v1beta$/, "") +
+    "/v1beta/models/gemini-3.1-flash-tts-preview:generateContent", {
+    method: "POST", signal, headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
+    body: JSON.stringify({
+      contents: [{ parts: [{ text: "Read the following submission verbatim as a composed female advocate with a natural British-Ugandan English accent.\n\n" + text }] }],
+      generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: "Kore" } } } },
+    }),
+  });
+  if (!response.ok) return new Response(null, { status: response.status, headers: { "Retry-After": response.headers.get("Retry-After") || "60" } });
+  const result = await response.json();
+  const audio = result.candidates?.[0]?.content?.parts?.find((p: { inlineData?: { mimeType: string } }) =>
+    p.inlineData?.mimeType.startsWith("audio/l16"))?.inlineData;
+  if (!audio?.data) throw new Error("Missing PCM audio");
+  const pcm = Buffer.from(audio.data, "base64");
+  const rate = Number(/rate=(\d+)/.exec(audio.mimeType)?.[1] || 24000);
+  const wav = Buffer.alloc(44 + pcm.length);
+  wav.write("RIFF");
+  wav.writeUInt32LE(36 + pcm.length, 4);
+  wav.write("WAVEfmt ", 8);
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(rate, 24);
+  wav.writeUInt32LE(rate * 2, 28);
+  wav.writeUInt16LE(2, 32);
+  wav.writeUInt16LE(16, 34);
+  wav.write("data", 36);
+  wav.writeUInt32LE(pcm.length, 40);
+  pcm.copy(wav, 44);
+  return new Response(new Uint8Array(wav), { headers: { "Content-Type": "audio/wav", "Cache-Control": "no-store" } });
+}
+
+const respondentModels = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview"];
+const retryAt = new Map<string, number>();
+
 /**
  * POST /api/tts
  *
@@ -72,7 +110,7 @@ async function synthesizeRespondent(text: string, apiKey: string, baseUrl: strin
  */
 export async function POST(req: NextRequest) {
   const token = process.env.RIME_API_KEY;
-  let body: { text: string; voice?: string };
+  let body: { text: string; voice?: string; wordTimings?: boolean };
   try {
     body = await req.json();
   } catch {
@@ -92,14 +130,25 @@ export async function POST(req: NextRequest) {
     }
     try {
       const base = gateway || "https://generativelanguage.googleapis.com";
-      let response = await synthesizeRespondent(spokenText, geminiKey, base, req.signal, "gemini-3.8-flash-lite-tts");
-      if (response.status === 429 && !req.signal.aborted) {
-        // Both models accept the same Kore voice and accent direction. Only one clip reaches playback.
-        const backup = await synthesizeRespondent(spokenText, geminiKey, base, req.signal, "gemini-3.8-flash-tts");
-        if (backup.ok || backup.status === 429) response = backup;
+      const signal = AbortSignal.any([req.signal, AbortSignal.timeout(26_000)]);
+      for (const model of respondentModels) {
+        if ((retryAt.get(model) || 0) > Date.now()) continue;
+        const response = model === "gemini-3.1-flash-tts-preview"
+          ? await synthesizeKorePreview(spokenText, geminiKey, base, signal)
+          : await synthesizeRespondent(spokenText, geminiKey, base, signal, model);
+        if (response.ok) return response;
+        if (response.status === 429) {
+          const after = response.headers.get("Retry-After") || "60";
+          const until = /^\d+$/.test(after) ? Date.now() + Number(after) * 1000 : Date.parse(after);
+          retryAt.set(model, Number.isFinite(until) ? until : Date.now() + 60_000);
+        }
       }
-      if (!response.ok) response.headers.set("X-Speech-Provider", gateway ? "gateway" : "google");
-      return response;
+      const next = Math.min(...respondentModels.map(model => retryAt.get(model) || 0));
+      const seconds = Math.ceil((next - Date.now()) / 1000);
+      return NextResponse.json({ error: "Respondent voice temporarily unavailable" }, {
+        status: seconds > 0 ? 429 : 502,
+        headers: { "Retry-After": String(Math.max(1, seconds)), "Cache-Control": "no-store" },
+      });
     } catch (err) {
       console.warn("[TTS API] Respondent synthesis failed:", err);
       return NextResponse.json({ error: "Respondent voice unavailable" }, { status: 502 });
@@ -123,6 +172,14 @@ export async function POST(req: NextRequest) {
     : ARCANA_VOICES.has(speaker)
       ? "arcana"
       : "mistv2";
+  if (body.wordTimings && modelId === "coda") {
+    try {
+      return await alignedRimeAudio(spokenText, speaker, token, AbortSignal.any([req.signal, AbortSignal.timeout(7000)]));
+    } catch {
+      if (req.signal.aborted) return new Response(null, { status: 499 });
+      // Keep the existing HTTP audio path when the alignment service is unavailable.
+    }
+  }
   const payload = {
     text: spokenText,
     speaker,

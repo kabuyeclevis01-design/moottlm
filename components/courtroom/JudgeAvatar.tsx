@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import * as THREE from "three";
+import { highlightWord, clearHighlight } from "@/lib/voice/reading-guide";
 import { synthesizeStream, speakAloud, speakFallback, preloadTTS } from "@/lib/voice/tts";
 
 async function collect(stream: AsyncIterable<string>): Promise<string> {
@@ -483,7 +484,6 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
             modelFPS: 24,
           }) as unknown as TalkingHeadInstance;
           head.lipsync.en = new LipsyncEn();
-          headRef.current = head;
           // Kick off the ~80MB Kokoro download NOW, concurrently with the
           // avatar GLB. These are independent, and awaiting showAvatar first
           // meant TTS hadn't even started downloading by the time the avatar
@@ -506,6 +506,7 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
           );
           if (disposed) return;
           styleAsJudge(head);
+          headRef.current = head;
           onReady?.();
         } catch (err) {
           console.error("JudgeAvatar init failed:", err);
@@ -534,6 +535,7 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
         const controller = new AbortController();
         speechControllerRef.current = controller;
         const { signal } = controller;
+        signal.addEventListener("abort", () => clearHighlight(), { once: true });
         if (options?.delayMs) {
           await new Promise((r) => setTimeout(r, options.delayMs));
         }
@@ -543,11 +545,8 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
         // the stream before handing it over.
         if (!head) {
           const line = typeof text === "string" ? text : await collect(text);
-          if (options?.requirePlayback && options.voice) {
-            if (!await speakAloud(line, options.voice, signal)) throw new Error("Judge audio unavailable");
-          } else {
-            await speakFallback(line, signal, options?.voice);
-          }
+          const played = await speakAloud(line, options?.voice || "frost", signal);
+          if (!played && options?.requirePlayback) throw new Error("Judge audio unavailable");
           return;
         }
         let spokenText = typeof text === "string" ? text : "";
@@ -569,6 +568,10 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
               words: speech.words,
               wtimes: speech.wtimes,
               wdurations: speech.wdurations,
+              mtimes: [...speech.wtimes, speech.audio.duration * 1000],
+              markers: [...speech.words.map((_, index) => () => {
+                if (!signal.aborted) highlightWord(speech.words, index);
+              }), () => clearHighlight(speech.words)],
             });
             spoke = true;
           }
@@ -597,6 +600,7 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
         while (!signal.aborted && waiting() && Date.now() < deadline) {
           await new Promise((r) => setTimeout(r, 40));
         }
+        if (!signal.aborted) clearHighlight();
         if (!signal.aborted && waiting()) {
           head.stopSpeaking();
           if (options?.requirePlayback) throw new Error("Judge playback stalled");

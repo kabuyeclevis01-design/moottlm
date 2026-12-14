@@ -13,6 +13,7 @@ import { detectCaseMentions } from "@/lib/kb/case-mentions";
 import { CaseConfirmBar } from "./CaseConfirmBar";
 import { getSector } from "@/lib/sectors";
 import { previousMoot, saveSession } from "@/lib/history";
+import { ReadingGuide } from "./ReadingGuide";
 import { speakAloud, unlockAudio, abortAllSpeech } from "@/lib/voice/tts";
 import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
 import { opposingRole, proceedingFor, type MootProblem } from "@/lib/moot";
@@ -27,13 +28,8 @@ import type { SessionDifficulty } from "@/lib/llm/judge";
  */
 const STREAMING = true;
 
-/**
- * Beat before the other side rises. The bench's avatar can report its queue
- * drained a moment before the room is quiet, and opposing counsel then speaks
- * over the last sentence of the handover. Three seconds makes the change of
- * speaker audible.
- */
-const SUBMISSION_GAP_MS = 3000;
+// Count preparation time toward the handover between speakers.
+const SUBMISSION_GAP_MS = 400;
 
 /** Voice choices for the other side, shared by the desktop select and the phone's Brief tab. */
 const OPPOSING_VOICES = [
@@ -323,6 +319,7 @@ export function CourtroomSession({
     let text = recordedText;
     try {
       if (!text) {
+        const started = Date.now();
         const res = await fetch("/api/opposing", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -332,7 +329,7 @@ export function CourtroomSession({
         if (!res.ok) throw new Error("Submission unavailable");
         const data = await res.json();
         if (typeof data.submission !== "string" || !data.submission.trim()) throw new Error("Empty submission");
-        await new Promise((r) => setTimeout(r, SUBMISSION_GAP_MS));
+        await new Promise((r) => setTimeout(r, Math.max(0, SUBMISSION_GAP_MS - (Date.now() - started))));
         if (controller.signal.aborted) return;
         text = data.submission.trim() as string;
         addEntry({ speaker: "opposing", text, at: Date.now() });
@@ -630,9 +627,9 @@ export function CourtroomSession({
             <div className="absolute inset-x-0 bottom-24 flex justify-center px-6">
               <div className="max-h-40 max-w-xl overflow-y-auto rounded-lg bg-black/60 px-4 py-2 text-center text-sm text-stone-200 backdrop-blur">
                 {status === "judge-speaking" || status === "counsel-speaking"
-                  ? streamingReply ||
+                  ? <ReadingGuide>{streamingReply ||
                   [...transcript].reverse().find((t) => t.speaker === "judge")?.text ||
-                  statusDetail
+                  statusDetail}</ReadingGuide>
                   : status === "loading-avatar"
                     ? statusDetail
                     : interim || statusDetail}

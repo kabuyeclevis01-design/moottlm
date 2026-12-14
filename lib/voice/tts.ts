@@ -13,6 +13,8 @@
 // speakAudio() expects for lip-sync.
 
 import { normalizeSpokenNumerals } from "@/lib/llm/text";
+import { shortenPauses } from "./pauses";
+import { clearHighlight, highlightWord } from "./reading-guide";
 import { RESPONDENT_VOICE } from "./respondent";
 
 export type SpeechForLipsync = {
@@ -23,13 +25,15 @@ export type SpeechForLipsync = {
   wdurations: number[];
 };
 
+type AudioClip = { text: string; audio: Float32Array; sampleRate: number; times?: number[][] };
+
 type TtsResponse =
   | { type: "ready" }
   | { type: "audio"; id: number; text: string; audio: Float32Array; sampleRate: number }
   | { type: "error"; id?: number; message: string };
 
 type Pending = {
-  resolve: (v: { text: string; audio: Float32Array; sampleRate: number }) => void;
+  resolve: (v: AudioClip) => void;
   reject: (e: Error) => void;
 };
 
@@ -64,13 +68,13 @@ function getDecodeCtx(): OfflineAudioContext {
 async function speakOneRemote(
   text: string,
   voice?: string
-): Promise<{ text: string; audio: Float32Array; sampleRate: number }> {
+): Promise<AudioClip> {
   if (speechRetryDelay(voice)) throw new Error("Respondent voice is rate limited");
   const res = await fetch("/api/tts", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, voice }),
-    signal: AbortSignal.timeout(voice === RESPONDENT_VOICE ? 28_000 : 10_000),
+    body: JSON.stringify({ text, voice, wordTimings: text !== "." }),
+    signal: AbortSignal.timeout(voice === RESPONDENT_VOICE ? 30_000 : 18_000),
   });
 
   if (res.status === 429 && voice === RESPONDENT_VOICE) {
@@ -93,6 +97,7 @@ async function speakOneRemote(
   const samples = audioBuffer.getChannelData(0);
   return {
     text,
+    times: JSON.parse(res.headers.get("X-Word-Times") || "null") ?? undefined,
     audio: new Float32Array(samples),
     sampleRate: audioBuffer.sampleRate,
   };
@@ -134,7 +139,7 @@ function getWorker(): Worker {
 function speakOneLocal(text: string, voice?: string) {
   const w = getWorker();
   const id = nextId++;
-  return new Promise<{ text: string; audio: Float32Array; sampleRate: number }>((resolve, reject) => {
+  return new Promise<AudioClip>((resolve, reject) => {
     const timeout = setTimeout(() => failWorker(new Error("Local speech synthesis timed out")), WORKER_SPEECH_TIMEOUT_MS);
     pending.set(id, {
       resolve: (clip) => { clearTimeout(timeout); resolve(clip); },
@@ -193,7 +198,7 @@ function preloadWorker(voice?: string): Promise<void> {
 async function speakOne(
   text: string,
   voice?: string
-): Promise<{ text: string; audio: Float32Array; sampleRate: number }> {
+): Promise<AudioClip> {
   if (voice === RESPONDENT_VOICE) {
     if (!useRemoteRespondentTTS) throw new Error("Respondent voice unavailable");
     return speakOneRemote(text, voice);
@@ -239,18 +244,30 @@ export async function preloadTTS(voice?: string): Promise<void> {
 
 // Kokoro doesn't emit word timestamps, so distribute the clip duration across
 // words weighted by character count — close enough for viseme animation.
-function estimateTimings(text: string, durationMs: number) {
+function estimateTimings(text: string, samples: Float32Array, rate: number) {
   const words = text.split(/\s+/).filter(Boolean);
+  // Distribute words over voiced frames, leaving leading silence and pauses out.
+  const frames: number[] = [];
+  const step = Math.max(1, Math.round(rate * 0.01));
+  for (let start = 0; start < samples.length; start += step) {
+    let energy = 0;
+    for (let i = start; i < Math.min(start + step, samples.length); i += 4) energy += samples[i] ** 2;
+    if (energy / step > 0.000012) frames.push(start * 1000 / rate);
+  }
+  const durationMs = samples.length * 1000 / rate;
   const weights = words.map((w) => w.length + 1);
   const total = weights.reduce((a, b) => a + b, 0) || 1;
   const wtimes: number[] = [];
   const wdurations: number[] = [];
-  let t = 0;
-  for (const w of weights) {
-    const d = (w / total) * durationMs;
-    wtimes.push(t);
-    wdurations.push(d);
-    t += d;
+  let position = 0;
+  const timeAt = (n: number) => frames.length
+    ? frames[Math.min(frames.length - 1, Math.floor(n / total * frames.length))]
+    : n / total * durationMs;
+  for (const weight of weights) {
+    const start = timeAt(position);
+    position += weight;
+    wtimes.push(start);
+    wdurations.push(Math.max(1, timeAt(position) - start));
   }
   return { words, wtimes, wdurations };
 }
@@ -292,7 +309,9 @@ function levelSamples(samples: Float32Array): { rms: number; gain: number } {
   return { rms, gain };
 }
 
-function toSpeech(text: string, samples: Float32Array, sampleRate: number): SpeechForLipsync {
+function toSpeech(clip: AudioClip): SpeechForLipsync {
+  const { text, sampleRate } = clip;
+  const { audio: samples, times } = shortenPauses(clip.audio, sampleRate, clip.times);
   const { rms, gain } = levelSamples(samples);
   logRemote(
     `[TTS] Synthesized "${text.substring(0, 20)}...", samples: ${samples.length}, ` +
@@ -302,8 +321,11 @@ function toSpeech(text: string, samples: Float32Array, sampleRate: number): Spee
   // a whole AudioContext per synthesized sentence.
   const buffer = new AudioBuffer({ length: samples.length, sampleRate, numberOfChannels: 1 });
   buffer.getChannelData(0).set(samples);
-  const durationMs = (samples.length / sampleRate) * 1000;
-  return { text, audio: buffer, ...estimateTimings(text, durationMs) };
+  const words = text.trim().split(/\s+/);
+  if (times?.length === words.length && times.every(([start, end]) => Number.isFinite(start) && end >= start)) {
+    return { text, audio: buffer, words, wtimes: times.map(t => t[0]), wdurations: times.map(t => t[1] - t[0]) };
+  }
+  return { text, audio: buffer, ...estimateTimings(text, samples, sampleRate) };
 }
 
 /** Rough sentence split, for callers that hand over a whole block of text. */
@@ -312,10 +334,19 @@ export function speechSegments(text: string, voice?: string): string[] {
   const spoken = normalizeSpokenNumerals(text.trim());
   // A single recording keeps the accent and delivery consistent across the turn.
   if (voice === RESPONDENT_VOICE) return spoken ? [spoken] : [];
-  return spoken
+  const sentences = spoken
     .split(/(?<=[.!?])(?<!\b(?:No|Cap|Art|Chap|Para|Reg|S|Ss)\.)\s+/i)
     .map((s) => s.trim())
     .filter(Boolean);
+  // Give the voice the next sentence as context for the pause at a full stop.
+  // Keep longer submissions in short clips so playback can start promptly.
+  const clips: string[] = [];
+  for (const sentence of sentences) {
+    const last = clips.length - 1;
+    if (last >= 0 && clips[last].length + sentence.length < 220) clips[last] += " " + sentence;
+    else clips.push(sentence);
+  }
+  return clips;
 }
 
 /**
@@ -338,7 +369,7 @@ const SYNTH_LOOKAHEAD = 3;
  */
 const prefetchedClips = new Map<
   string,
-  Promise<{ text: string; audio: Float32Array; sampleRate: number }>
+  Promise<AudioClip>
 >();
 
 function clipKey(sentence: string, voice?: string): string {
@@ -387,7 +418,7 @@ export async function* synthesizeStream(
         })()
       : text;
 
-  const queue: Promise<{ text: string; audio: Float32Array; sampleRate: number }>[] = [];
+  const queue: Promise<AudioClip>[] = [];
   const enqueue = (sentence: string) => {
     const key = clipKey(sentence, voice);
     const prefetched = prefetchedClips.get(key);
@@ -411,20 +442,20 @@ export async function* synthesizeStream(
     while (queue.length >= SYNTH_LOOKAHEAD) {
       const clip = await queue.shift()!;
       if (!clip.audio.length) continue;
-      yield toSpeech(clip.text, clip.audio, clip.sampleRate);
+      yield toSpeech(clip);
     }
   }
   while (queue.length) {
     const clip = await queue.shift()!;
     if (!clip.audio.length) continue;
-    yield toSpeech(clip.text, clip.audio, clip.sampleRate);
+    yield toSpeech(clip);
   }
 }
 
 export async function synthesize(text: string, voice?: string): Promise<SpeechForLipsync> {
   const spoken = normalizeSpokenNumerals(text);
   const clip = await speakOne(spoken, voice);
-  return toSpeech(clip.text, clip.audio, clip.sampleRate);
+  return toSpeech(clip);
 }
 
 // Browser speech keeps a hearing audible when the audio providers are unavailable.
@@ -442,7 +473,16 @@ export function speakFallback(text: string, signal: AbortSignal, voice?: string)
     u.lang = u.voice?.lang ?? "en-GB";
     u.rate = voice === "godfrey" ? 0.9 : 0.95;
     u.pitch = voice === "frost" ? 0.85 : 1;
+    const matches = Array.from(u.text.matchAll(/\S+/g));
+    const words = matches.map(m => m[0]);
+    u.onboundary = (event) => {
+      if (event.name !== "word" || signal.aborted) return;
+      const i = matches.findIndex(m => m.index! + m[0].length > event.charIndex);
+      if (i >= 0) highlightWord(words, i);
+    };
     const finish = (played: boolean) => {
+      clearHighlight(words);
+      u.onboundary = null;
       clearTimeout(startTimeout);
       clearTimeout(endTimeout);
       signal.removeEventListener("abort", stop);
@@ -469,7 +509,9 @@ export async function speakAloud(text: string, voice: string, signal: AbortSigna
   try {
     for await (const speech of synthesizeStream(text, voice)) {
       if (signal.aborted) return played;
-      await playSpeech(speech);
+      signal.addEventListener("abort", abortAllSpeech, { once: true });
+      try { await playSpeech(speech); }
+      finally { signal.removeEventListener("abort", abortAllSpeech); }
       played = true;
     }
   } catch (err) {
@@ -499,6 +541,7 @@ let stopActiveSpeech: (() => void) | undefined;
 
 export function abortAllSpeech() {
   stopActiveSpeech?.();
+  clearHighlight();
 }
 
 /** Helper to play SpeechForLipsync directly without a talking head.
@@ -515,9 +558,20 @@ export function playSpeech(speech: SpeechForLipsync, speed = 1): Promise<void> {
       source.buffer = speech.audio;
       source.playbackRate.value = speed;
       source.connect(ctx.destination);
+      let frame = 0;
+      let index = -1;
+      const started = ctx.currentTime;
+      const update = () => {
+        const ms = (ctx.currentTime - started) * speed * 1000;
+        while (index + 1 < speech.words.length && speech.wtimes[index + 1] <= ms) index++;
+        if (index >= 0) highlightWord(speech.words, index);
+        frame = requestAnimationFrame(update);
+      };
       const finish = () => {
         if (stopActiveSpeech !== finish) return;
         stopActiveSpeech = undefined;
+        cancelAnimationFrame(frame);
+        clearHighlight(speech.words);
         clearTimeout(timeout);
         source.onended = null;
         try {
@@ -529,7 +583,8 @@ export function playSpeech(speech: SpeechForLipsync, speed = 1): Promise<void> {
       };
 
       const durationMs = (speech.audio.duration / speed) * 1000;
-      source.start();
+      source.start(started);
+      frame = requestAnimationFrame(update);
       stopActiveSpeech = finish;
       source.onended = finish;
       const timeout = setTimeout(finish, durationMs + 500);

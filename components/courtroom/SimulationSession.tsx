@@ -18,6 +18,7 @@ import { MobileSessionNav, type MobileSessionTab } from "./MobileSessionNav";
 import { previousMoot, saveSession } from "@/lib/history";
 import { newId } from "@/lib/ids";
 import type { Authority } from "@/lib/coach/types";
+import { ReadingGuide } from "./ReadingGuide";
 import { abortAllSpeech, prefetchSpeech, speakAloud, speechRetryDelay, speechSegments, unlockAudio } from "@/lib/voice/tts";
 import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
 
@@ -62,14 +63,8 @@ const SITTING_MS = 600_000;
  */
 const CLOSING_MS = 180_000;
 const MAX_TURNS = 28;
-/**
- * Silence between turns. A handover has to be audible, not merely correct:
- * synthesis and the avatar can both report "finished" a moment before the
- * room is actually quiet, and the next advocate then walks over the tail of
- * the last sentence. Three seconds is the beat the user hears as a change of
- * speaker.
- */
-const TURN_GAP_MS = 3000;
+// Leave a short beat once the previous speaker has finished.
+const TURN_GAP_MS = 400;
 const AUDIO_UNAVAILABLE = "Audio is unavailable for this turn. The hearing continues in the transcript.";
 
 const OPENING_RUN: BenchSpeaker[] = [
@@ -356,18 +351,20 @@ export function SimulationSession({
     const closingLine = "All rise. This session is adjourned.";
 
     // A failed closing remains pending. The user can retry after an outage or rise early.
-    const waitForRetry = async (message: string, allowReading = false) => {
+    const waitForRetry = async (message: string, readingMs = 0) => {
       if (ctl.signal.aborted) return;
       setNotice(message);
       const read = await new Promise<boolean>((resolve) => {
         const finish = (read: boolean) => {
+          clearTimeout(timer);
           ctl.signal.removeEventListener("abort", retry);
           resolve(read);
         };
         const retry = () => finish(false);
+        const timer = readingMs ? setTimeout(() => finish(true), readingMs) : undefined;
         ctl.signal.addEventListener("abort", retry, { once: true });
-        setRetryTurn(() => retry);
-        if (allowReading) setReadTurn(() => () => finish(true));
+        if (!readingMs) setRetryTurn(() => retry);
+        if (readingMs) setReadTurn(() => () => finish(true));
       });
       setRetryTurn(null);
       setReadTurn(null);
@@ -448,6 +445,7 @@ export function SimulationSession({
       }
       if (closing >= closingPlan.length) break;
 
+      const handoverStarted = Date.now();
       const plan = planTurn(closing, mainStep);
       if (!plan) break;
       const { speaker, phase } = plan;
@@ -525,11 +523,11 @@ export function SimulationSession({
       // so the pause at the full stop that ends this turn stays short.
       if (
         runningRef.current &&
-        closing === -1 &&
-        mainStep + 1 < MAX_TURNS &&
-        Date.now() - t0 < SITTING_MS - CLOSING_MS - 15_000
+        (closing >= 0 || (mainStep + 1 < MAX_TURNS && Date.now() - t0 < SITTING_MS - CLOSING_MS - 15_000))
       ) {
-        const next = planTurn(-1, mainStep + 1);
+        const nextClosing: number = closing >= 0 ? closing + 1 : -1;
+        const nextStep: number = closing >= 0 ? mainStep : mainStep + 1;
+        const next = planTurn(nextClosing, nextStep);
         if (next) {
           const result = fetchTurn({
             ...next,
@@ -540,23 +538,25 @@ export function SimulationSession({
             scope: sessionId,
             signal: ctl.signal,
           }).then((res) => {
-            if (res && runningRef.current) {
+            if (res && !ctl.signal.aborted) {
               const nextText = res.text.replace(HEAR_OPPOSING, "").trim();
               if (nextText) prefetchSpeech(nextText, VOICES[next.speaker]);
             }
             return res;
           });
-          pendingTurn = { closing: -1, mainStep: mainStep + 1, result };
+          pendingTurn = { closing: nextClosing, mainStep: nextStep, result };
         }
       }
       // A deliberate beat before every turn, so one speaker's tail can
       // never bleed into the next speaker's opening. The next turn has
       // already been fetched and warmed above, so this costs only room tone.
-      await sleep(TURN_GAP_MS);
+      await sleep(Math.max(0, TURN_GAP_MS - (Date.now() - handoverStarted)));
       if (!runningRef.current) break;
       if (closing >= 0 || speaker === "second") {
         // Keep one cursor through the recorded turn so retries never repeat its opening.
-        for (const line of speechSegments(clean, VOICES[speaker])) {
+        const lines = speechSegments(clean, VOICES[speaker]);
+        for (const [index, line] of lines.entries()) {
+          if (lines[index + 1]) prefetchSpeech(lines[index + 1], VOICES[speaker]);
           let attempts = 0;
           while (!ctl.signal.aborted) {
             try {
@@ -568,16 +568,13 @@ export function SimulationSession({
               break;
             } catch {
               const delay = speechRetryDelay(VOICES[speaker]);
-              if (++attempts === 1 && delay <= 65_000) {
-                if (delay) setNotice("The respondent’s voice is temporarily busy. The court will wait and retry.");
-                await sleep(Math.max(1500, delay));
-                if (!ctl.signal.aborted) setNotice("");
-              } else {
-                const message = delay > 65_000
-                  ? `The respondent’s voice is unavailable until about ${new Date(Date.now() + delay).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}. You can read the submission on screen.`
-                  : "Audio paused. Retry to hear the rest of this turn.";
-                if (await waitForRetry(message, VOICES[speaker] === RESPONDENT_VOICE)) break;
+              if (VOICES[speaker] === RESPONDENT_VOICE && (delay || attempts > 0)) {
+                const readingMs = Math.max(4000, line.split(/\s+/).length * 330);
+                await waitForRetry("Respondent audio is temporarily unavailable. The hearing will continue after this submission.", readingMs);
+                break;
               }
+              if (++attempts === 1) await sleep(1500);
+              else await waitForRetry("Audio paused. Retry to hear the rest of this turn.");
             }
           }
           if (ctl.signal.aborted) break;
@@ -604,6 +601,8 @@ export function SimulationSession({
     // early" clears the flag first, so an interrupted sitting rises in
     // silence rather than waiting out the announcement.
     if (runningRef.current) {
+      setSubtitle("");
+      setCurrentSpeaker(null);
       setClerkLine(closingLine);
       try {
         await speak("clerk", closingLine);
@@ -727,7 +726,7 @@ export function SimulationSession({
                 {clerkLine && (
                   <p className="rounded-lg bg-black/70 px-4 py-2 text-center text-sm text-stone-300 backdrop-blur">
                     <span className="text-stone-500">The clerk: </span>
-                    {clerkLine}
+                    <ReadingGuide>{clerkLine}</ReadingGuide>
                   </p>
                 )}
                 <span
@@ -741,9 +740,9 @@ export function SimulationSession({
                 >
                   {currentSpeaker === "judge" ? proceedingFor(problem).forum : currentSpeaker ? `Counsel for the ${proceedingFor(problem).roles[currentSpeaker === "first" ? 0 : 1]}` : ""}
                 </span>
-                {subtitle && (
+                {subtitle && !clerkLine && (
                   <div className="max-h-40 max-w-xl overflow-y-auto rounded-lg bg-black/70 px-4 py-2 text-center text-sm text-stone-200 backdrop-blur">
-                    {subtitle}
+                    <ReadingGuide>{subtitle}</ReadingGuide>
                   </div>
                 )}
               </div>
