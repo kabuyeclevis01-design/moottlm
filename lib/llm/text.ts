@@ -56,20 +56,27 @@ const NUMBER_LABEL = /(?:(?<!['’])\b(?:articles?|sections?|ss?|chapters?|parag
 const NUMBER_UNIT = /^\s*(?:(?:shillings?|dollars?|pounds?|euros?|percent)\b|%)/i;
 
 function expandYears(text: string): string {
-  // A generated submission can already contain the long-form number. Only
-  // shorten it when the surrounding words identify a date.
+  // Models sometimes spell a citation year as a cardinal number. In speech,
+  // make the legal year reading explicit while leaving amounts alone.
   text = text.replace(
-    /\b(in|since|until|during|dated|year|act of)\s+(?:one|a) thousand nine hundred(?: and)? (twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](one|two|three|four|five|six|seven|eight|nine))?\b/gi,
-    (match, cue: string, tens: string, ones: string | undefined, offset: number) =>
-      NUMBER_UNIT.test(text.slice(offset + match.length))
+    /\b(?:one|a) thousand nine hundred(?: and)? (twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](one|two|three|four|five|six|seven|eight|nine))?\b/gi,
+    (match, tens: string, ones: string | undefined, offset: number) =>
+      NUMBER_LABEL.test(text.slice(0, offset)) || NUMBER_UNIT.test(text.slice(offset + match.length))
         ? match
-        : cue + " nineteen " + tens.toLowerCase() + (ones ? " " + ones.toLowerCase() : "")
+        : "nineteen " + tens.toLowerCase() + (ones ? " " + ones.toLowerCase() : "")
   );
-  return text.replace(/\b19(\d{2})(s)?\b(?![.,]\d)/gi, (match, digits: string, plural: string | undefined, offset: number) => {
+  return text.replace(/\b(19|20)(\d{2})(s)?\b(?![.,]\d)/gi, (match, century: string, digits: string, plural: string | undefined, offset: number) => {
     if (NUMBER_LABEL.test(text.slice(0, offset)) || NUMBER_UNIT.test(text.slice(offset + match.length))) {
       return match;
     }
     const year = Number(digits);
+    if (century === "20") {
+      if (plural) return year === 0 ? "two thousands" : year % 10 === 0 ? "twenty " + DECADES[year / 10] : match;
+      if (year === 0) return "two thousand";
+      if (year < 10) return "two thousand and " + SMALL_NUMBERS[year];
+      if (year < 20) return "twenty " + SMALL_NUMBERS[year];
+      return "twenty " + (year % 10 ? TENS[Math.floor(year / 10)] + " " + SMALL_NUMBERS[year % 10] : TENS[year / 10]);
+    }
     if (plural) return year % 10 === 0 ? "nineteen " + DECADES[year / 10] : match;
     if (year === 0) return "nineteen hundred";
     if (year < 10) return "nineteen oh " + SMALL_NUMBERS[year];

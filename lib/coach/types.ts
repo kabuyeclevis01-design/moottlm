@@ -54,6 +54,10 @@ export type Debrief = {
   exchanges: ExchangeReview[];
   /** Arc-level observation across the whole argument. */
   arc: string;
+  /** Final synthesis of the exchange-level corrections. */
+  conclusion?: string;
+  /** Transcript-visible delivery issues; acoustic slurring requires audio. */
+  delivery?: { issue: string; evidence: string; advice: string }[];
   /** Authorities that were on the record but never used. */
   missedAuthorities?: Authority[];
   /** The final verdict of the moot case based on submissions. */

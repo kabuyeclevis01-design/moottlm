@@ -239,6 +239,7 @@ export function arcSystemPrompt(sectorId: string, problem?: MootProblem): string
 {
   "overall": { "legalReasoning": <0-100>, "useOfAuthority": <0-100>, "structure": <0-100>, "responsiveness": <0-100> },
   "arc": "<3-5 sentences on how the argument developed as a whole: whether counsel had a structure and held to it, whether they conceded too readily under pressure, whether they ever answered the bench's real question, and the single habit that would most improve their next moot>",
+  "conclusion": "<2-3 sentences synthesising the corrections across the hearing: name counsel's strongest element, weakest element, and the one specific change to practise next; keep this consistent with the scores and submissions>",
   "verdict": {
     "winner": "${proceedingFor(problem).roles[0]}" | "${proceedingFor(problem).roles[1]}",
     "outcome": "<A short conclusive statement, using the terminology of this forum and procedural stage>",

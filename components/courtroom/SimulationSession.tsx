@@ -386,6 +386,7 @@ export function SimulationSession({
       { speaker: "judge", phase: "closing-ruling" },
     ];
     let closing = -1;
+    let verdictAnnounced = false;
 
     // The next turn is fetched while the current one is still speaking: its
     // text is the one thing synthesis cannot warm in advance. The result is
@@ -452,6 +453,21 @@ export function SimulationSession({
         retried = false;
       }
       if (closing >= closingPlan.length) break;
+
+      if (closing === closingPlan.length - 1 && !verdictAnnounced) {
+        const announcement = `The court has heard both sides' closing submissions. The judge will now deliver the final verdict.`;
+        setCurrentSpeaker(null);
+        setSubtitle("");
+        setClerkLine(announcement);
+        try {
+          await speak("clerk", announcement);
+        } catch (err) {
+          console.warn("Verdict announcement audio failed:", err);
+        }
+        setClerkLine(null);
+        if (ctl.signal.aborted || !runningRef.current) break;
+        verdictAnnounced = true;
+      }
 
       const handoverStarted = Date.now();
       const plan = planTurn(closing, mainStep);

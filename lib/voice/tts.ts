@@ -504,11 +504,18 @@ export function speakFallback(text: string, signal: AbortSignal, voice?: string)
   });
 }
 
-export async function speakAloud(text: string, voice: string, signal: AbortSignal): Promise<boolean> {
+export async function speakAloud(text: string | AsyncIterable<string>, voice: string, signal: AbortSignal): Promise<boolean> {
   let played = false;
+  let spokenText = typeof text === "string" ? text : "";
   if (signal.aborted) return false;
   try {
-    for await (const speech of synthesizeStream(text, voice)) {
+    const source = typeof text === "string" ? text : (async function* () {
+      for await (const piece of text) {
+        spokenText += piece;
+        yield piece;
+      }
+    })();
+    for await (const speech of synthesizeStream(source, voice)) {
       if (signal.aborted) return played;
       signal.addEventListener("abort", abortAllSpeech, { once: true });
       try { await playSpeech(speech); }
@@ -519,7 +526,7 @@ export async function speakAloud(text: string, voice: string, signal: AbortSigna
     logRemote(`[TTS] Could not play synthesized speech: ${err}`);
   }
   // Keep a partially delivered turn on the record without replaying it in a second voice.
-  return played || speakFallback(text, signal, voice);
+  return played || (spokenText.trim() ? speakFallback(spokenText, signal, voice) : false);
 }
 
 let sharedCtx: AudioContext | null = null;

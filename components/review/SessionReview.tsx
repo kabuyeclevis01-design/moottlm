@@ -62,6 +62,9 @@ export function SessionReview({ sessionId }: { sessionId: string }) {
   }, [sessionId, build]);
 
   const sector = session ? getSessionSector(session.sectorId) : undefined;
+  const ranked = debrief
+    ? (Object.keys(SCORE_LABELS) as (keyof Scores)[]).sort((a, b) => debrief.overall[b] - debrief.overall[a])
+    : [];
 
   if (phase === "loading") {
     return <Shell>{null}</Shell>;
@@ -192,6 +195,41 @@ export function SessionReview({ sessionId }: { sessionId: string }) {
               </h2>
               <p className="text-sm leading-relaxed text-stone-200">{debrief.arc}</p>
             </div>
+          </section>
+
+          <section className="mt-6 rounded-lg border border-amber-900/40 bg-stone-900/50 p-4 sm:p-6">
+            <h2 className="text-lg font-semibold text-amber-400">General conclusion</h2>
+            <p className="mt-2 text-sm leading-relaxed text-stone-200">
+              {debrief.conclusion || debrief.arc || "Review the exchange notes below and practise the weakest element first."}
+            </p>
+            <div className="mt-4 grid gap-3 sm:grid-cols-2">
+              <p className="rounded-lg bg-emerald-950/30 p-3 text-sm text-emerald-200">
+                <span className="block text-xs uppercase tracking-wide text-emerald-400">Strongest element</span>
+                {SCORE_LABELS[ranked[0]]}: {debrief.overall[ranked[0]]}/100
+              </p>
+              <p className="rounded-lg bg-rose-950/30 p-3 text-sm text-rose-200">
+                <span className="block text-xs uppercase tracking-wide text-rose-400">Weakest element</span>
+                {SCORE_LABELS[ranked[ranked.length - 1]]}: {debrief.overall[ranked[ranked.length - 1]]}/100
+              </p>
+            </div>
+          </section>
+
+          <section className="mt-6 rounded-lg border border-stone-800 bg-stone-900/40 p-4 sm:p-6">
+            <h2 className="text-lg font-semibold">Speech and delivery</h2>
+            {debrief.delivery?.length ? (
+              <ul className="mt-3 space-y-3">
+                {debrief.delivery.map((item, index) => (
+                  <li key={index} className="text-sm leading-relaxed text-stone-300">
+                    <strong className="text-stone-100">{item.issue}:</strong> {item.evidence}. {item.advice}
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-2 text-sm text-stone-300">No repeated words or filler words were visible in the transcript.</p>
+            )}
+            <p className="mt-3 text-xs leading-relaxed text-stone-500">
+              This checks the written transcript. It cannot verify slurring, pronunciation, pace, or an audible stutter without a recording; a repeated word may also be a transcription error.
+            </p>
           </section>
 
           <h2 className="mb-2 mt-10 text-xl font-semibold sm:mt-14">Exchange by exchange</h2>

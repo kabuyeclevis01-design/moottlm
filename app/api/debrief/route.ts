@@ -40,6 +40,24 @@ function clampScores(s: Partial<Scores> | undefined): Scores {
   };
 }
 
+function deliveryObservations(entries: TranscriptEntry[]): NonNullable<Debrief["delivery"]> {
+  const submissions = entries.filter((entry) => entry.speaker === "counsel").map((entry) => entry.text);
+  const observations: NonNullable<Debrief["delivery"]> = [];
+  const repeated = submissions.flatMap((text) => [...text.matchAll(/\b([a-z]{2,})[\s,]+\1\b/gi)].map((match) => match[0]));
+  if (repeated.length) observations.push({
+    issue: "Repeated words or possible false starts",
+    evidence: repeated.slice(0, 3).map((word) => `“${word}”`).join(", "),
+    advice: "Pause briefly, then restart the sentence at the main point. Practise the same submission once at a slower pace.",
+  });
+  const fillers = submissions.flatMap((text) => [...text.matchAll(/\b(?:um|uh|erm|er|you know)\b/gi)].map((match) => match[0]));
+  if (fillers.length) observations.push({
+    issue: "Filler words",
+    evidence: fillers.slice(0, 3).map((word) => `“${word}”`).join(", "),
+    advice: "Use a silent breath between points and lead each answer with your conclusion.",
+  });
+  return observations;
+}
+
 function renderTranscript(entries: TranscriptEntry[], problem?: MootProblem): string {
   return entries.map((t) => {
     const label = problem && t.speaker !== "judge"
@@ -156,18 +174,23 @@ export async function POST(req: NextRequest) {
   // Arc-level pass over the whole record.
   let overall: Scores;
   let arc = "";
+  let conclusion = "";
   let verdict: Debrief["verdict"] = undefined;
   try {
+    const correctionNotes = exchanges.map((exchange) =>
+      `Submission ${exchange.turnIndex + 1}: ${exchange.why || exchange.couldHaveSaid}`
+    ).join("\n");
     const result = await chat(
       [
         { role: "system", content: arcSystemPrompt(body.sectorId, body.problem) },
-        { role: "user", content: renderTranscript(body.transcript, body.problem) },
+        { role: "user", content: `${renderTranscript(body.transcript, body.problem)}\n\nCoach's correction notes for the conclusion only (judge the verdict from the actual submissions):\n${correctionNotes}` },
       ],
-      { temperature: 0.3, maxTokens: 800, jsonMode: true, timeoutMs: 30_000 }
+      { temperature: 0.3, maxTokens: 950, jsonMode: true, timeoutMs: 30_000 }
     );
-    const parsed = parseJson<{ overall?: Partial<Scores>; arc?: string; verdict?: Debrief["verdict"] }>(result.content);
+    const parsed = parseJson<{ overall?: Partial<Scores>; arc?: string; conclusion?: string; verdict?: Debrief["verdict"] }>(result.content);
     overall = clampScores(parsed.overall);
     arc = parsed.arc ?? "";
+    conclusion = parsed.conclusion ?? "";
     const roles: readonly PartyRole[] = proceedingFor(body.problem).roles;
     if (parsed.verdict && roles.includes(parsed.verdict.winner)) verdict = parsed.verdict;
   } catch (err) {
@@ -183,6 +206,6 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  const debrief: Debrief = { overall, exchanges, arc, verdict, generatedAt: Date.now() };
+  const debrief: Debrief = { overall, exchanges, arc, conclusion, delivery: deliveryObservations(body.transcript), verdict, generatedAt: Date.now() };
   return NextResponse.json({ debrief });
 }
