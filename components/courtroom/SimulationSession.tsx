@@ -64,7 +64,7 @@ const SITTING_MS = 600_000;
 const CLOSING_MS = 180_000;
 const MAX_TURNS = 28;
 // Leave a short beat once the previous speaker has finished.
-const TURN_GAP_MS = 400;
+const TURN_GAP_MS = 1400;
 const AUDIO_UNAVAILABLE = "Audio is unavailable for this turn. The hearing continues in the transcript.";
 
 const OPENING_RUN: BenchSpeaker[] = [

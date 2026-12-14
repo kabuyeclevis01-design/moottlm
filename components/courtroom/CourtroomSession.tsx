@@ -29,7 +29,7 @@ import type { SessionDifficulty } from "@/lib/llm/judge";
 const STREAMING = true;
 
 // Count preparation time toward the handover between speakers.
-const SUBMISSION_GAP_MS = 400;
+const SUBMISSION_GAP_MS = 1400;
 
 /** Voice choices for the other side, shared by the desktop select and the phone's Brief tab. */
 const OPPOSING_VOICES = [
