@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { normalizeSpokenNumerals } from "@/lib/llm/text";
 import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
 
 export const runtime = "nodejs";
@@ -81,6 +82,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "text is required" }, { status: 400 });
   }
 
+  const spokenText = normalizeSpokenNumerals(body.text);
   if (body.voice === RESPONDENT_VOICE) {
     const directKey = process.env.GEMINI_TTS_API_KEY;
     const geminiKey = directKey || process.env.GEMINI_API_KEY;
@@ -90,10 +92,10 @@ export async function POST(req: NextRequest) {
     }
     try {
       const base = gateway || "https://generativelanguage.googleapis.com";
-      let response = await synthesizeRespondent(body.text, geminiKey, base, req.signal, "gemini-3.8-flash-lite-tts");
+      let response = await synthesizeRespondent(spokenText, geminiKey, base, req.signal, "gemini-3.8-flash-lite-tts");
       if (response.status === 429 && !req.signal.aborted) {
         // Both models accept the same Kore voice and accent direction. Only one clip reaches playback.
-        const backup = await synthesizeRespondent(body.text, geminiKey, base, req.signal, "gemini-3.8-flash-tts");
+        const backup = await synthesizeRespondent(spokenText, geminiKey, base, req.signal, "gemini-3.8-flash-tts");
         if (backup.ok || backup.status === 429) response = backup;
       }
       if (!response.ok) response.headers.set("X-Speech-Provider", gateway ? "gateway" : "google");
@@ -122,7 +124,7 @@ export async function POST(req: NextRequest) {
       ? "arcana"
       : "mistv2";
   const payload = {
-    text: body.text,
+    text: spokenText,
     speaker,
     modelId,
   };

@@ -84,7 +84,7 @@ export async function POST(req: NextRequest) {
   // in the final turn is what the model actually acts on.
   const ask =
     phase === "opening"
-      ? `\n\n(This is your OPENING submission: begin "${proceedingFor(body.problem).address}", introduce yourself by name, state for whom you appear and name your assigned role — state the orders you seek, outline your issues, then open your first submission on your strongest authority: name the case or provision, state its ratio, and apply it to these facts. Hard limit: 115 words — count them, and stop at the limit rather than crowding in more points. Choose a second judgment if it helps frame the other issue or distinguish the likely answer.)`
+      ? `\n\n(This is your OPENING submission: begin "${proceedingFor(body.problem).address}", introduce yourself by name, state for whom you appear and name your assigned role — state the orders you seek, outline your issues, then open your first submission on your strongest authority: name the case or provision, state its ratio, and apply it to these facts. Hard limit: 115 words — count them, and stop at the limit rather than crowding in more points. Where a statute in the bundle governs that issue, give its rule alongside the case and apply both to the disputed fact.)`
       : phase === "closing-prayers"
         ? "\n\n(This is your CLOSING submission: state the disposition and relief available in this proceeding. Two sentences at most. Do not argue new points.)"
         : "\n\n(It is your turn to speak. Make your submission in two to four sentences, about eighty-five words at most — answer, authority, application, stated once. Ground it in an authority you have not already made the centre of a submission.)";

@@ -313,7 +313,7 @@ export function speechSegments(text: string, voice?: string): string[] {
   // A single recording keeps the accent and delivery consistent across the turn.
   if (voice === RESPONDENT_VOICE) return spoken ? [spoken] : [];
   return spoken
-    .split(/(?<=[.!?])\s+/)
+    .split(/(?<=[.!?])(?<!\b(?:No|Cap|Art|Chap|Para|Reg|S|Ss)\.)\s+/i)
     .map((s) => s.trim())
     .filter(Boolean);
 }

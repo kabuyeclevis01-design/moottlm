@@ -27,7 +27,7 @@ export function normalizeCitations(text: string): string {
       // "section 162", never "ss one six two". Models drop the period
       // ("s 162") as often as they keep it ("s. 162"); both are handled.
       .replace(/\bss\.?\s*(?=\d)/gi, "sections ")
-      .replace(/\bs\.?\s*(?=\d)/gi, "section ")
+      .replace(/(?<!['’])\bs\.?\s*(?=\d)/gi, "section ")
       .replace(/[ \t]{2,}/g, " ")
   );
 }
@@ -52,10 +52,19 @@ const SMALL_NUMBERS = [
 const TENS = ["", "", "twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
 const DECADES = ["hundreds", "tens", "twenties", "thirties", "forties", "fifties", "sixties", "seventies", "eighties", "nineties"];
 
-const NUMBER_LABEL = /(?:\b(?:articles?|sections?|ss?|chapters?|paragraphs?|rules?|regulations?|pages?|exhibits?|cap|no|ugx|ushs?|kshs?|usd)\.?\s+|[$£€]\s*)$/i;
+const NUMBER_LABEL = /(?:(?<!['’])\b(?:articles?|sections?|ss?|chapters?|paragraphs?|rules?|regulations?|pages?|exhibits?|cap|no|ugx|ushs?|kshs?|usd)\.?\s+|[$£€]\s*)$/i;
 const NUMBER_UNIT = /^\s*(?:(?:shillings?|dollars?|pounds?|euros?|percent)\b|%)/i;
 
 function expandYears(text: string): string {
+  // A generated submission can already contain the long-form number. Only
+  // shorten it when the surrounding words identify a date.
+  text = text.replace(
+    /\b(in|since|until|during|dated|year|act of)\s+(?:one|a) thousand nine hundred(?: and)? (twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[- ](one|two|three|four|five|six|seven|eight|nine))?\b/gi,
+    (match, cue: string, tens: string, ones: string | undefined, offset: number) =>
+      NUMBER_UNIT.test(text.slice(offset + match.length))
+        ? match
+        : cue + " nineteen " + tens.toLowerCase() + (ones ? " " + ones.toLowerCase() : "")
+  );
   return text.replace(/\b19(\d{2})(s)?\b(?![.,]\d)/gi, (match, digits: string, plural: string | undefined, offset: number) => {
     if (NUMBER_LABEL.test(text.slice(0, offset)) || NUMBER_UNIT.test(text.slice(offset + match.length))) {
       return match;
@@ -67,7 +76,7 @@ function expandYears(text: string): string {
     if (year < 20) return "nineteen " + SMALL_NUMBERS[year];
     const tens = TENS[Math.floor(year / 10)];
     const ones = year % 10;
-    return "nineteen " + (ones ? tens + "-" + SMALL_NUMBERS[ones] : tens);
+    return "nineteen " + (ones ? tens + " " + SMALL_NUMBERS[ones] : tens);
   });
 }
 
@@ -95,7 +104,7 @@ export function createCitationNormalizer(): CitationNormalizer {
   return {
     push(delta: string): string {
       const combined = carry + delta;
-      const m = /\b(?:arts|art|vs|v|ss|s)\.?\s*$/i.exec(combined);
+      const m = /(?:['’]s?|\b(?:arts|art|vs|v|ss|s)\.?)\s*$/i.exec(combined);
       carry = m ? m[0] : "";
       const emit = carry ? combined.slice(0, combined.length - carry.length) : combined;
       return normalizeCitations(emit);

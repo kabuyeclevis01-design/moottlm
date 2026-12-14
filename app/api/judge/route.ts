@@ -1,4 +1,5 @@
 import { hearingBody, opposingRole, proceedingFor, type PartyRole } from "@/lib/moot";
+import { matchingProvisions } from "@/lib/kb/provisions";
 import { mootReferenceCase } from "@/lib/kb/curated";
 import { NextRequest, NextResponse } from "next/server";
 import { chat, type ChatMessage } from "@/lib/llm/provider";
@@ -114,6 +115,12 @@ export async function POST(req: NextRequest) {
       console.warn("RAG retrieval failed, continuing ungrounded:", err);
     }
   }
+
+  const statutes = matchingProvisions(query, body.sectorId).filter(
+    (provision) => !authorities.some((entry) => entry.ref === provision.ref)
+  );
+  context += formatContext(statutes);
+  authorities.push(...statutes);
 
   const reference = mootReferenceCase(body.problem?.reference?.id);
   if (reference) {

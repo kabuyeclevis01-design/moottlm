@@ -1,3 +1,4 @@
+import { matchingProvisions } from "./provisions";
 import { CURATED_CASES, mootReferenceCase, rankTortAuthorities } from "./curated";
 import { authoritiesNamedIn, nameKey } from "./cited";
 import { embed } from "@/lib/rag/embeddings";
@@ -12,7 +13,7 @@ export async function advocacyBundle(query: string, sectorId: string, scope: str
     : CURATED_CASES.filter((entry) => entry.sectors.includes(sectorId));
   const curatedStatutes = sectorId === "tort"
     ? rankTortAuthorities(query, { sectorId, sources: ["statute"], k: 2 })
-    : [];
+    : matchingProvisions(query, sectorId);
 
   let cases: LegalChunk[] = [];
   let general: LegalChunk[] = [];
@@ -52,7 +53,7 @@ export async function advocacyBundle(query: string, sectorId: string, scope: str
 
 export const CASE_SUBMISSION_RULE = [
   "Lead a substantive argument with an on-point verified judgment from the supplied bundle. Give its case name and neutral or report citation on first use, explain the rule or holding, then apply it to a specific fact.",
-  "In an opening, aim for a judgment on each of the two live issues. In a rebuttal, pair judgments where that helps you distinguish the other side's authority. Cite a statute alongside a judgment when it governs the point.",
+  "At the first substantive opportunity on a statutory issue, pair one governing provision from the bundle with an on-point case. Name the Act and its supplied section, explain what it requires, and show how the judgment helps decide a disputed fact. Return to that provision only if a new question calls for it. On a common-law issue, rely on the judgments that answer it.",
   "Prefer Ugandan appellate authority, then relevant local cases. Identify foreign judgments as persuasive. Cite only authorities that genuinely support the point and copy their names, report references and section numbers from the bundle.",
   "If the bundle has no relevant judgment, use a supplied provision or a legal principle. Never supply a guessed case, holding, or section number.",
 ].join(" ");
@@ -83,13 +84,18 @@ export async function submitWithAuthorities(
   }
   let result = await chat(messages, options);
   let cited = casesCited(result.content, bundle);
-  const target = Math.min(phase === "opening" ? 2 : 1, bundle.filter((entry) => entry.source === "case").length);
+  const normalizedDraft = nameKey(result.content);
+  const usesProvision = bundle.some((entry) =>
+    entry.source !== "case" && entry.title && normalizedDraft.includes(nameKey(entry.title))
+  );
+  const caseTarget = phase === "opening" && !usesProvision ? 2 : 1;
+  const target = Math.min(caseTarget, bundle.filter((entry) => entry.source === "case").length);
   if (phase !== "closing-prayers" && !options.signal?.aborted && cited.length < target) {
     try {
       const revision = await chat([
         ...messages,
         { role: "assistant", content: result.content },
-        { role: "user", content: `Revise that submission within the same word limit. Use ${target === 2 ? "a distinct judgment for each live issue" : "an on-point judgment"} if the bundle supports it. Give the exact case name and citation, explain the rule, and apply it to these facts. Keep the sound argument if there is no additional judgment that genuinely fits.` },
+        { role: "user", content: `Revise that submission within the same word limit. Use ${target === 2 ? "a distinct judgment for each live issue" : "an on-point judgment"} if the bundle supports it. Give the exact case name and citation, explain the rule, and apply it to these facts. Retain any applicable statutory rule and its application. Keep the sound argument if there is no additional judgment that genuinely fits.` },
       ], { ...options, temperature: 0.3, timeoutMs: 8_000 });
       const revisedCitations = casesCited(revision.content, bundle);
       if (revisedCitations.length > cited.length) {
