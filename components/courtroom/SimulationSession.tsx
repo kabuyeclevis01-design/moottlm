@@ -421,11 +421,19 @@ export function SimulationSession({
       return { speaker, phase, turnTo, holdOpposing };
     };
 
+    const warmTurn = (turn: TurnResult | null, speaker: BenchSpeaker) => {
+      if (turn && !ctl.signal.aborted) {
+        const text = turn.text.replace(HEAR_OPPOSING, "").trim();
+        if (text) prefetchSpeech(text, VOICES[speaker]);
+      }
+      return turn;
+    };
     const openingTurn = planTurn(-1, 0)!;
     pendingTurn = {
       closing: -1,
       mainStep: 0,
-      result: fetchTurn({ ...openingTurn, sectorId, difficulty, problem, transcript: [], scope: sessionId, signal: ctl.signal }),
+      result: fetchTurn({ ...openingTurn, sectorId, difficulty, problem, transcript: [], scope: sessionId, signal: ctl.signal })
+        .then(turn => warmTurn(turn, openingTurn.speaker)),
     };
     setClerkLine(openingLine);
     try {
@@ -537,13 +545,7 @@ export function SimulationSession({
             transcript: useSession.getState().transcript,
             scope: sessionId,
             signal: ctl.signal,
-          }).then((res) => {
-            if (res && !ctl.signal.aborted) {
-              const nextText = res.text.replace(HEAR_OPPOSING, "").trim();
-              if (nextText) prefetchSpeech(nextText, VOICES[next.speaker]);
-            }
-            return res;
-          });
+          }).then(turn => warmTurn(turn, next.speaker));
           pendingTurn = { closing: nextClosing, mainStep: nextStep, result };
         }
       }
