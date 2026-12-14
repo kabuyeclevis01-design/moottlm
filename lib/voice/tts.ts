@@ -332,18 +332,19 @@ function toSpeech(clip: AudioClip): SpeechForLipsync {
 export function speechSegments(text: string, voice?: string): string[] {
   // Preserve context such as "No. 1993" before splitting at punctuation.
   const spoken = normalizeSpokenNumerals(text.trim());
-  // A single recording keeps the accent and delivery consistent across the turn.
-  if (voice === RESPONDENT_VOICE) return spoken ? [spoken] : [];
   const sentences = spoken
     .split(/(?<=[.!?])(?<!\b(?:No|Cap|Art|Chap|Para|Reg|S|Ss)\.)\s+/i)
     .map((s) => s.trim())
     .filter(Boolean);
+  // Short respondent clips let the first recording load during the preceding speaker.
+  // A long Gemini recording can otherwise hold the handover for several seconds.
+  const limit = voice === RESPONDENT_VOICE ? 135 : 220;
   // Give the voice the next sentence as context for the pause at a full stop.
   // Keep longer submissions in short clips so playback can start promptly.
   const clips: string[] = [];
   for (const sentence of sentences) {
     const last = clips.length - 1;
-    if (last >= 0 && clips[last].length + sentence.length < 220) clips[last] += " " + sentence;
+    if (last >= 0 && clips[last].length + sentence.length < limit) clips[last] += " " + sentence;
     else clips.push(sentence);
   }
   return clips;

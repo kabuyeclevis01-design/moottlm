@@ -25,6 +25,7 @@ async function test() {
   assert.equal(normalizeSpokenNumerals("In one thousand nine hundred and eighty-three"), "In nineteen eighty three");
   assert.equal(normalizeSpokenNumerals("Section 1983, UGX 1983 and 1983 shillings"), "Section 1983, UGX 1983 and 1983 shillings");
   assert.deepEqual(speechSegments("All rise. The court is in session.", "godfrey"), ["All rise. The court is in session."]);
+  assert.deepEqual(speechSegments("Much obliged, my Lord. The first point concerns duty. The second point concerns the disputed medical evidence.", "british-ugandan"), ["Much obliged, my Lord. The first point concerns duty. The second point concerns the disputed medical evidence."]);
   assert.deepEqual(speechSegments("Exhibit No. 1983 is dated 1903.", "baobab"), ["Exhibit No. 1983 is dated nineteen oh three."]);
 
   // Capture exactly what the public endpoint sends to the appellant's voice.
