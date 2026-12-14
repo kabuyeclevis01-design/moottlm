@@ -229,6 +229,16 @@ export async function POST(req: NextRequest) {
       content: judgeSystemPrompt(body.sectorId, body.problem, canHearOpposing, body.difficulty, body.phase, body.turnTo?.side) + context + citedContext,
     },
     ...transcriptMessages,
+    {
+      role: "user",
+      content: body.phase === "closing-ruling"
+        ? `The parties have closed. Deliver the ${bodyName}'s decision and orders now.`
+        : body.phase === "closing-invite-first" || body.phase === "closing-invite-second"
+          ? `Invite the next advocate to make their closing submission for the ${bodyName}.`
+          : transcriptMessages.length
+            ? "Respond to the last submission and address the next advocate in the scheduled order."
+            : `Open the ${bodyName}'s consideration of the matter and invite the first advocate to speak.`,
+    },
   ];
 
   // The final ruling is a reasoned judgment, not a bench intervention: it
