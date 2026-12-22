@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { ChatMessage } from "@/lib/llm/provider";
 import { opposingSystemPrompt, type MootProblem, type SessionDifficulty } from "@/lib/llm/judge";
 import { formatContext } from "@/lib/rag/store";
-import { advocacyBundle, CASE_SUBMISSION_RULE, submitWithAuthorities } from "@/lib/kb/advocacy";
+import { advocacyBundle, CASE_SUBMISSION_RULE, sourceCaseAdvocacyRule, submitWithAuthorities } from "@/lib/kb/advocacy";
 import { authorityLedger } from "@/lib/kb/authority-ledger";
 import type { Speaker } from "@/lib/store";
 
@@ -74,6 +74,7 @@ export async function POST(req: NextRequest) {
       content:
         opposingSystemPrompt(body.sectorId, body.problem, body.difficulty) +
         context +
+        sourceCaseAdvocacyRule(body.problem?.reference?.kind === "inspired" ? body.problem.reference.id : undefined) +
         ledger +
         `\n\n${CASE_SUBMISSION_RULE}`,
     },

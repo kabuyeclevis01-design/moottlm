@@ -88,6 +88,7 @@ export function CourtroomSession({
   }, [setStatus]);
   const [interim, setInterim] = useState("");
   const [typed, setTyped] = useState("");
+  const [preferTyping, setPreferTyping] = useState(false);
   /** The ruling as it streams in, before it lands in the transcript. */
   const [streamingReply, setStreamingReply] = useState("");
   const [micAvailable, setMicAvailable] = useState(true);
@@ -104,6 +105,7 @@ export function CourtroomSession({
   const canAddress = Boolean(problem && !needsOpposingOpening && !pendingReply);
   /** Which room the phone is looking at; desktop renders all three at once. */
   const [mobileTab, setMobileTab] = useState<MobileSessionTab>("court");
+  const [visitedBrief, setVisitedBrief] = useState(false);
   const sector = getSector(sectorId);
 
   useLayoutEffect(() => {
@@ -252,6 +254,9 @@ export function CourtroomSession({
   const startListening = useCallback((silent: boolean | React.SyntheticEvent = false) => {
     const isSilent = silent === true;
     if (!canAddress || recRef.current) return;
+    // Mobile browsers require audio to be unlocked by a direct user gesture;
+    // waiting until the judge replies is too late for autoplay permission.
+    unlockAudio();
     const rec = createRecognizer({
       onInterim: (text) => {
         const currentStatus = useSession.getState().status;
@@ -271,7 +276,11 @@ export function CourtroomSession({
         if (!busyRef.current) setStatus("idle");
       },
       onError: (err) => {
-        if (!isSilent) setStatus("error", err === "not-allowed" ? "Microphone permission denied" : `Mic error: ${err}`);
+        if (err === "not-allowed") {
+          setMicAvailable(false);
+          setPreferTyping(true);
+        }
+        if (!isSilent) setStatus("error", err === "not-allowed" ? "Microphone permission denied. Type your submission below." : `Mic error: ${err}`);
       },
     });
     if (!rec) {
@@ -317,6 +326,7 @@ export function CourtroomSession({
     const role = opposingRole(currentProblem);
     const voice = role === "respondent" ? RESPONDENT_VOICE : opposingVoice;
     let text = recordedText;
+    let audioUnavailable = false;
     try {
       if (!text) {
         const started = Date.now();
@@ -338,15 +348,24 @@ export function CourtroomSession({
       setStatus("counsel-speaking", `Counsel for the ${role} submits`);
       setStreamingReply(text);
       const played = await speakAloud(text, voice, controller.signal);
-      if (!played && voice === RESPONDENT_VOICE) throw new Error("Respondent audio unavailable");
+      if (!played) audioUnavailable = true;
       if (!controller.signal.aborted) setPendingReply(null);
     } catch {
-      if (!controller.signal.aborted) setPendingReply({ text });
+      if (!controller.signal.aborted) {
+        // Once the submission is on the record, a voice outage must not hold
+        // the floor or require the student to replay an already recorded turn.
+        if (text) {
+          audioUnavailable = true;
+          setPendingReply(null);
+        } else {
+          setPendingReply({ text });
+        }
+      }
     } finally {
       setOpposingPending(false);
       if (!controller.signal.aborted) {
         setStreamingReply("");
-        setStatus("idle");
+        setStatus("idle", audioUnavailable ? "Counsel's submission is on the record; audio was unavailable." : undefined);
       }
     }
   }, [sectorId, sessionId, difficulty, addEntry, addAuthorities, setOpposingPending, setStatus, opposingVoice]);
@@ -362,7 +381,10 @@ export function CourtroomSession({
       busyRef.current = false;
       setOpeningAttempt(problem);
       if (!abortRef.current) {
-        setStatus("idle", useSession.getState().transcript.length ? "Your turn" : "Opening unavailable. You may proceed.");
+        const detail = useSession.getState().statusDetail;
+        setStatus("idle", detail.includes("audio was unavailable")
+          ? detail
+          : useSession.getState().transcript.length ? "Your turn" : "Opening unavailable. You may proceed.");
       }
     }
   };
@@ -525,6 +547,7 @@ export function CourtroomSession({
 
   const submitTyped = useCallback(() => {
     if (!typed.trim()) return;
+    unlockAudio();
     const text = typed;
     setTyped("");
     void handleUtterance(text);
@@ -534,7 +557,7 @@ export function CourtroomSession({
   const busy = status === "thinking" || status === "judge-speaking" || status === "counsel-speaking";
 
   return (
-    <div className="flex h-dvh flex-col bg-[#0d0b09] text-stone-100">
+    <div className="flex h-dvh w-full min-w-0 flex-col overflow-x-hidden bg-[#0d0b09] text-stone-100">
       <header className="flex shrink-0 items-center justify-between gap-2 border-b border-stone-800 px-3 py-2 sm:px-4">
         <Link
           href="/dashboard"
@@ -594,31 +617,28 @@ export function CourtroomSession({
 
       <MobileSessionNav
         active={mobileTab}
-        onChange={setMobileTab}
+        onChange={(tab) => { if (tab === "brief") setVisitedBrief(true); setMobileTab(tab); }}
         recordCount={transcript.length}
+        activity={status === "judge-speaking" ? "Judge" : status === "counsel-speaking" ? `Counsel for ${otherRole}` : status === "thinking" ? "Bench preparing" : status === "listening" ? "Listening" : undefined}
       />
 
-      <div
-        className={`min-h-0 flex-1 ${
-          mobileTab === "court" ? "flex" : "hidden lg:flex"
-        }`}
-      >
+      <div className="relative min-h-0 min-w-0 flex-1">
+      <div className={`flex h-full min-h-0 ${mobileTab === "court" ? "" : "invisible pointer-events-none lg:visible lg:pointer-events-auto"}`}>
         {/* Brief + authorities (desktop) */}
         <div className="hidden w-80 shrink-0 xl:block">
           <BriefPanel sessionId={sessionId} sectorId={sectorId} />
         </div>
 
         {/* Courtroom */}
-        <div
-          className={`relative min-w-0 flex-1 ${
-            mobileTab === "court" ? "" : "hidden lg:block"
-          }`}
-        >
+        <div className="relative min-w-0 flex-1">
           <JudgeAvatar
             ref={judgeRef}
-            onReady={() => setStatus("idle")}
-            onProgress={(label) => setStatus("loading-avatar", label)}
-            onError={() => setStatus("idle", "Audio-only mode")}
+            onReady={() => { if (useSession.getState().status === "loading-avatar") setStatus("idle"); }}
+            onProgress={(label) => {
+              const current = useSession.getState().status;
+              if (current === "idle" || current === "loading-avatar") setStatus("loading-avatar", label);
+            }}
+            onError={() => { if (useSession.getState().status === "loading-avatar") setStatus("idle", "Audio-only mode"); }}
           />
 
           {/* Status / interim / subtitle overlay. While the judge speaks, show
@@ -670,14 +690,20 @@ export function CourtroomSession({
               >
                 Hear counsel for the {otherRole} open
               </button>
-            ) : micAvailable ? (
+            ) : micAvailable && !preferTyping ? (
               <button
-                onMouseDown={startListening}
-                onMouseUp={stopListening}
-                onTouchStart={startListening}
-                onTouchEnd={stopListening}
-                disabled={!canAddress || busy || status === "loading-avatar"}
-                className={`w-full max-w-sm touch-manipulation select-none rounded-full px-6 py-4 text-center font-medium shadow-lg transition sm:w-auto sm:px-8 ${listening
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  event.currentTarget.setPointerCapture(event.pointerId);
+                  startListening();
+                }}
+                onPointerUp={(event) => {
+                  if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+                  stopListening();
+                }}
+                onPointerCancel={() => stopListening(true)}
+                disabled={!canAddress || busy}
+                className={`w-full max-w-sm touch-none select-none rounded-full px-6 py-4 text-center font-medium shadow-lg transition sm:w-auto sm:px-8 ${listening
                   ? "scale-105 bg-red-600 text-white"
                   : "bg-amber-500 text-stone-950 hover:bg-amber-400 disabled:opacity-40"
                   }`}
@@ -700,7 +726,7 @@ export function CourtroomSession({
                   onChange={(e) => setTyped(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && submitTyped()}
                   disabled={!canAddress || busy}
-                  placeholder={`${proceeding.address}… (voice needs Chrome)`}
+                  placeholder={`${proceeding.address}…`}
                   className="min-w-0 flex-1 rounded-lg border border-stone-700 bg-stone-900 px-4 py-3 text-base outline-none focus:border-amber-600 sm:text-sm"
                 />
                 <button
@@ -711,6 +737,15 @@ export function CourtroomSession({
                   Submit
                 </button>
               </div>
+            )}
+            {micAvailable && !pendingReply && !needsOpposingOpening && (
+              <button
+                type="button"
+                onClick={() => { if (listening) stopListening(true); setPreferTyping((value) => !value); }}
+                className="min-h-10 px-3 text-xs text-stone-400 underline underline-offset-4 hover:text-amber-300"
+              >
+                {preferTyping ? "Use microphone" : "Type instead"}
+              </button>
             )}
           </div>
 
@@ -731,8 +766,8 @@ export function CourtroomSession({
 
       {/* Phones get one room at a time. The court column stays mounted above so
           the avatar and any speech in flight are never torn down by a tab tap. */}
-      {mobileTab === "brief" && (
-        <div className="flex min-h-0 flex-1 flex-col lg:hidden">
+      {visitedBrief && (
+        <div className={`absolute inset-0 z-10 min-h-0 flex-col lg:hidden ${mobileTab === "brief" ? "flex" : "hidden"}`}>
           {canChooseVoice && (
             <div className="shrink-0 border-b border-stone-800 bg-[#12100d] p-3">
               <OpposingVoiceCard value={opposingVoice} onChange={setOpposingVoice} />
@@ -745,10 +780,11 @@ export function CourtroomSession({
       )}
 
       {mobileTab === "record" && (
-        <div className="min-h-0 flex-1 lg:hidden">
+        <div className="absolute inset-0 z-10 min-h-0 lg:hidden">
           <RecordPanel />
         </div>
       )}
+      </div>
     </div>
   );
 }

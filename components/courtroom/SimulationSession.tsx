@@ -19,7 +19,7 @@ import { previousMoot, saveSession } from "@/lib/history";
 import { newId } from "@/lib/ids";
 import type { Authority } from "@/lib/coach/types";
 import { ReadingGuide } from "./ReadingGuide";
-import { abortAllSpeech, prefetchSpeech, speakAloud, speechRetryDelay, speechSegments, unlockAudio } from "@/lib/voice/tts";
+import { abortAllSpeech, prefetchSpeech, SENTENCE_PAUSE_MS, speakAloud, speechRetryDelay, speechSegments, unlockAudio } from "@/lib/voice/tts";
 import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
 
 /**
@@ -77,6 +77,16 @@ const scheduledSpeaker = (step: number): BenchSpeaker =>
   step < OPENING_RUN.length
     ? OPENING_RUN[step]
     : REPLY_CYCLE[(step - OPENING_RUN.length) % REPLY_CYCLE.length];
+
+function clerkOpening(problem: MootProblem): string {
+  const title = problem.title.trim().replace(/[.!?]+$/, "");
+  const firstFact = problem.facts.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/)[0];
+  const factWords = firstFact?.split(/\s+/).length ?? 0;
+  const summary = factWords >= 6 && factWords <= 32
+    ? firstFact.replace(/[.!?]+$/, "")
+    : `The key issue is: ${problem.issues[0]?.trim().replace(/[.!?]+$/, "") || "the dispute set out in the brief"}`;
+  return `All rise. The ${hearingBody(problem)} is in session. Before the ${hearingBody(problem)} is ${title}. ${summary}.`;
+}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -189,6 +199,7 @@ export function SimulationSession({
   const [clerkLine, setClerkLine] = useState<string | null>(null);
   /** Which room the phone is looking at; desktop renders the rails at once. */
   const [mobileTab, setMobileTab] = useState<MobileSessionTab>("court");
+  const [visitedBrief, setVisitedBrief] = useState(false);
 
   // "idle" is overloaded: it means loading until the brief lands, ready after.
   const phaseKey =
@@ -314,15 +325,16 @@ export function SimulationSession({
     []
   );
 
-  const speak = useCallback(async (speaker: CourtVoice, text: string) => {
-    if (speaker === "judge") {
-      await judgeRef.current?.say(text, { voice: VOICES.judge });
-      return;
-    }
+  const speak = useCallback(async (speaker: "clerk", text: string) => {
     const signal = ctlRef.current?.signal;
     if (!signal || signal.aborted) return;
-    if (!await speakAloud(text, VOICES[speaker], signal) && !signal.aborted) {
-      setNotice((current) => current || AUDIO_UNAVAILABLE);
+    const lines = speechSegments(text, VOICES[speaker]);
+    for (const [index, line] of lines.entries()) {
+      if (signal.aborted) return;
+      if (lines[index + 1]) prefetchSpeech(lines[index + 1], VOICES[speaker]);
+      const played = await speakAloud(line, VOICES[speaker], signal);
+      if (!played && !signal.aborted) setNotice((current) => current || AUDIO_UNAVAILABLE);
+      if (lines[index + 1]) await sleep(SENTENCE_PAUSE_MS);
     }
   }, []);
 
@@ -347,8 +359,8 @@ export function SimulationSession({
     ctlRef.current = ctl;
     const t0 = Date.now();
     const roles = proceedingFor(problem).roles;
-    const openingLine = `All rise. The ${hearingBody(problem)} is in session.`;
-    const closingLine = "All rise. This session is adjourned.";
+    const openingLine = clerkOpening(problem);
+    const closingLine = "All rise.";
 
     // A failed closing remains pending. The user can retry after an outage or rise early.
     const waitForRetry = async (message: string, readingMs = 0) => {
@@ -374,6 +386,7 @@ export function SimulationSession({
 
     let fails = 0;
     let retried = false;
+    let failedStepAttempts = 0;
     // How many exchanges of the ordered schedule have been spoken (or skipped).
     let mainStep = 0;
 
@@ -503,9 +516,9 @@ export function SimulationSession({
       const clean = turn?.text.replace(HEAR_OPPOSING, "").trim();
       if (!turn || !clean) {
         if (closing >= 0 || speaker === "second") {
-          if (retried) await waitForRetry("This turn could not be prepared. Retry to continue from here.");
-          else await sleep(1500);
-          retried = true;
+          failedStepAttempts++;
+          if (failedStepAttempts < 3) await sleep(900 * failedStepAttempts);
+          else await waitForRetry("This turn could not be prepared. Retry to continue from here.");
           continue;
         }
         if (++fails >= 3) {
@@ -528,6 +541,7 @@ export function SimulationSession({
       }
       fails = 0;
       retried = false;
+      failedStepAttempts = 0;
 
       // Both sides' bundles build the authorities panel as the hearing runs.
       if (turn.authorities.length) addAuthorities(turn.authorities);
@@ -570,46 +584,41 @@ export function SimulationSession({
       // already been fetched and warmed above, so this costs only room tone.
       await sleep(Math.max(0, TURN_GAP_MS - (Date.now() - handoverStarted)));
       if (!runningRef.current) break;
-      if (closing >= 0 || speaker === "second") {
-        // Keep one cursor through the recorded turn so retries never repeat its opening.
-        const lines = speechSegments(clean, VOICES[speaker]);
-        for (const [index, line] of lines.entries()) {
-          if (lines[index + 1]) prefetchSpeech(lines[index + 1], VOICES[speaker]);
-          let attempts = 0;
-          while (!ctl.signal.aborted) {
-            try {
-              if (speaker === "judge" && judgeRef.current) {
-                await judgeRef.current.say(line, { voice: VOICES.judge, requirePlayback: true });
-              } else if (!await speakAloud(line, VOICES[speaker], ctl.signal)) {
-                throw new Error("Closing audio unavailable");
-              }
-              break;
-            } catch {
-              const delay = speechRetryDelay(VOICES[speaker]);
-              if (VOICES[speaker] === RESPONDENT_VOICE && (delay || attempts > 0)) {
-                const readingMs = Math.max(4000, line.split(/\s+/).length * 330);
-                await waitForRetry("Respondent audio is temporarily unavailable. The hearing will continue after this submission.", readingMs);
-                break;
-              }
-              if (++attempts === 1) await sleep(1500);
-              else await waitForRetry("Audio paused. Retry to hear the rest of this turn.");
+      // Deliver one sentence at a time for every speaker. A partly delivered
+      // paragraph must not count as a complete turn when a later clip fails.
+      const lines = speechSegments(clean, VOICES[speaker]);
+      for (const [index, line] of lines.entries()) {
+        if (lines[index + 1]) prefetchSpeech(lines[index + 1], VOICES[speaker]);
+        let played = false;
+        for (let attempt = 0; attempt < 2 && !ctl.signal.aborted; attempt++) {
+          if (speechRetryDelay(VOICES[speaker]) > 0) break;
+          try {
+            if (speaker === "judge") {
+              if (!judgeRef.current) throw new Error("Judge audio unavailable");
+              await judgeRef.current.say(line, { voice: VOICES.judge, requirePlayback: true });
+              played = true;
+            } else {
+              played = await speakAloud(line, VOICES[speaker], ctl.signal);
             }
+            if (played) break;
+          } catch (err) {
+            console.warn("Simulation TTS failed:", err);
           }
-          if (ctl.signal.aborted) break;
+          if (attempt === 0 && !ctl.signal.aborted) await sleep(600);
         }
         if (ctl.signal.aborted) break;
-      } else {
-        try {
-          await speak(speaker, clean);
-        } catch (err) {
-          console.warn("Simulation TTS failed:", err);
+        if (!played) {
+          const readingMs = Math.min(10_000, Math.max(3_500, line.split(/\s+/).length * 260));
+          await waitForRetry("Audio is unavailable. Read this sentence in the transcript; the hearing will continue.", readingMs);
         }
+        if (lines[index + 1]) await sleep(SENTENCE_PAUSE_MS);
       }
+      if (ctl.signal.aborted) break;
       if (closing === -1) mainStep++;
       if (closing >= 0) {
         closing++;
         if (phase === "closing-ruling") {
-          setNotice(`The ${hearingBody(problem)} has heard both sides and rises.`);
+          setNotice("This session is adjourned.");
           break;
         }
       }
@@ -648,7 +657,7 @@ export function SimulationSession({
   ).padStart(2, "0")}`;
 
   return (
-    <div className="flex h-dvh flex-col bg-[#0d0b09] text-stone-100">
+    <div className="flex h-dvh w-full min-w-0 flex-col overflow-x-hidden bg-[#0d0b09] text-stone-100">
       <header className="flex shrink-0 items-center justify-between gap-2 border-b border-stone-800 px-3 py-2 sm:px-4">
         <Link
           href="/dashboard"
@@ -709,15 +718,13 @@ export function SimulationSession({
 
       <MobileSessionNav
         active={mobileTab}
-        onChange={setMobileTab}
+        onChange={(tab) => { if (tab === "brief") setVisitedBrief(true); setMobileTab(tab); }}
         recordCount={transcript.length}
+        activity={clerkLine ? "Clerk" : currentSpeaker === "judge" ? "Judge" : currentSpeaker ? `Counsel for ${proceedingFor(problem).roles[currentSpeaker === "first" ? 0 : 1]}` : phase === "running" ? "Preparing" : undefined}
       />
 
-      <div
-        className={`min-h-0 flex-1 ${
-          mobileTab === "court" ? "flex" : "hidden lg:flex"
-        }`}
-      >
+      <div className="relative min-h-0 min-w-0 flex-1">
+      <div className={`flex h-full min-h-0 ${mobileTab === "court" ? "" : "invisible pointer-events-none lg:visible lg:pointer-events-auto"}`}>
         <div className="hidden w-80 shrink-0 xl:block">
           <BriefPanel
             sessionId={sessionId}
@@ -727,11 +734,7 @@ export function SimulationSession({
           />
         </div>
 
-        <div
-          className={`relative flex min-w-0 flex-1 flex-col ${
-            mobileTab === "court" ? "" : "hidden lg:flex"
-          }`}
-        >
+        <div className="relative flex min-w-0 flex-1 flex-col">
           <MatterOverlay watching />
           <div className="relative min-w-0 flex-1">
             <JudgeAvatar
@@ -816,7 +819,7 @@ export function SimulationSession({
             {phaseKey === "finished" && (
               <div className="flex w-full max-w-xs flex-col items-center gap-2">
                 <p className="text-center text-sm text-stone-400">
-                  The {hearingBody(problem)} has risen. {transcript.length} submissions on the record.
+                  This session is adjourned. {transcript.length} submissions on the record.
                 </p>
                 <Link
                   href={`/session/${sessionId}/review`}
@@ -836,8 +839,8 @@ export function SimulationSession({
 
       {/* Phones get one room at a time; the court column stays mounted so a tab
           tap never tears down the avatar or the sitting in flight. */}
-      {mobileTab === "brief" && (
-        <div className="min-h-0 flex-1 overflow-hidden lg:hidden">
+      {visitedBrief && (
+        <div className={`absolute inset-0 z-10 min-h-0 overflow-hidden lg:hidden ${mobileTab === "brief" ? "block" : "hidden"}`}>
           <BriefPanel
             sessionId={sessionId}
             sectorId={sectorId}
@@ -848,10 +851,11 @@ export function SimulationSession({
       )}
 
       {mobileTab === "record" && (
-        <div className="min-h-0 flex-1 lg:hidden">
+        <div className="absolute inset-0 z-10 min-h-0 lg:hidden">
           <RecordPanel />
         </div>
       )}
+      </div>
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import { hearingBody, opposingRole, proceedingFor, type PartyRole } from "@/lib/moot";
 import { matchingProvisions } from "@/lib/kb/provisions";
 import { mootReferenceCase } from "@/lib/kb/curated";
+import { sourceQuestions } from "@/lib/kb/source-questions";
 import { NextRequest, NextResponse } from "next/server";
 import { chat, type ChatMessage } from "@/lib/llm/provider";
 import { chatStream } from "@/lib/llm/stream";
@@ -46,6 +47,12 @@ function withRulingOpening(reply: string, bodyName: "court" | "tribunal"): strin
       .toLowerCase()}${rest.slice(1)}`;
   }
   return `${opening} this: ${rest}`;
+}
+
+function withRulingEnding(reply: string): string {
+  const text = reply.trim().replace(/(?:\s*(?:(?:the )?(?:court|tribunal) rises|(?:and with that,?\s*)?this session is adjourned)\.?\s*)+$/i, "").trim();
+  if (!text) return text;
+  return `${text.replace(/[.!?]+$/, ".")} And with that, this session is adjourned.`;
 }
 
 type JudgeRequest = {
@@ -127,6 +134,9 @@ export async function POST(req: NextRequest) {
     context = formatContext([reference]) + context;
     if (!authorities.some((entry) => entry.id === reference.id)) authorities.unshift(reference);
   }
+  const sourceQuestionCues = reference && body.problem?.reference?.kind === "inspired"
+    ? sourceQuestions(reference.id)
+    : [];
 
   // Cases counsel has expressly put before the court outrank anything cosine
   // similarity turned up — they are what the argument is actually about.
@@ -206,7 +216,7 @@ export async function POST(req: NextRequest) {
       : body.phase === "closing-invite-second"
         ? ` (The ${first} has closed. Invite counsel for the ${second} to state the orders they seek. Ask no new questions.)`
         : body.phase === "closing-ruling"
-          ? ` (Deliver the ${bodyName}'s reasoned final decision now. Open with "Very well. The ${bodyName} has heard both sides. Now, the determinative issue is…" Apply the governing authorities to the evidence, address the strongest opposing argument, and make only orders available in this proceeding. End with "The ${bodyName} rises.")`
+          ? ` (Deliver the ${bodyName}'s reasoned final decision now. Open with "Very well. The ${bodyName} has heard both sides. Now, the determinative issue is…" Apply the governing authorities to the evidence, address the strongest opposing argument, and make only orders available in this proceeding. End with "And with that, this session is adjourned.")`
           : "";
   // Same trick for the order of address in a watched moot.
   const turnHint =
@@ -226,7 +236,8 @@ export async function POST(req: NextRequest) {
   const messages: ChatMessage[] = [
     {
       role: "system",
-      content: judgeSystemPrompt(body.sectorId, body.problem, canHearOpposing, body.difficulty, body.phase, body.turnTo?.side) + context + citedContext,
+      content: judgeSystemPrompt(body.sectorId, body.problem, canHearOpposing, body.difficulty, body.phase, body.turnTo?.side) +
+        (sourceQuestionCues.length ? `\nSOURCE-JUDGMENT QUESTION CUES (private bench guidance):\n${sourceQuestionCues.map((question) => `- ${question}`).join("\n")}\nDuring substantive exchanges, draw on these disputed legal or evidentiary questions when they fit the fictional facts. Adapt the wording and procedural posture to this matter; ask only one focused question at a time and follow counsel's last answer. Spread the cues across the hearing rather than repeating one. Do not present these as verbatim questions from the real hearing, reveal the source judgment as inspiration, introduce facts absent from this moot, or force a cue that does not fit. Opening invitations and closing phases take priority over these cues.\n` : "") + context + citedContext,
     },
     ...transcriptMessages,
     {
@@ -280,7 +291,7 @@ export async function POST(req: NextRequest) {
               if (namedCases.length) {
                 send({ type: "authorities", authorities: namedCases });
               }
-              const reply = ruling ? withRulingOpening(ev.content, bodyName) : ev.content;
+              const reply = ruling ? withRulingEnding(withRulingOpening(ev.content, bodyName)) : ev.content;
               send({ type: "done", reply, latencyMs: Date.now() - start });
             }
           }
@@ -311,7 +322,7 @@ export async function POST(req: NextRequest) {
 
   try {
     const result = await chat(messages, llmOpts);
-    const reply = ruling ? withRulingOpening(result.content, bodyName) : result.content.trim();
+    const reply = ruling ? withRulingEnding(withRulingOpening(result.content, bodyName)) : result.content.trim();
     // The bench's own reasons name cases too — those are part of the bundle
     // the student is meant to argue from, not just the ones retrieval found.
     const namedCases = authoritiesNamedIn(

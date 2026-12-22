@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { chat } from "@/lib/llm/provider";
 import { getSector } from "@/lib/sectors";
 import type { MootProblem, SessionDifficulty } from "@/lib/llm/judge";
-import { drawMoot, parseBrief } from "@/lib/moot-generation";
+import { drawMoot, fallbackBrief, parseBrief } from "@/lib/moot-generation";
 import { isProceedingId, proceedingContext, type ProceedingId } from "@/lib/moot";
 
 export const runtime = "nodejs";
@@ -37,7 +37,8 @@ export async function POST(req: NextRequest) {
     moderate: "Set a standard balanced moot problem with realistic statutory nuance and competing arguments.",
     supreme: "Set a demanding problem in the assigned forum with credible competing authorities, a close evidentiary question or a difficult point of procedure.",
   }[difficulty];
-  const { proceeding, side, scenario, reference, variation } = drawMoot(sector.id, Math.random, previous);
+  const draw = drawMoot(sector.id, Math.random, previous);
+  const { proceeding, side, scenario, reference, variation } = draw;
 
   const assignment = reference
     ? `Scenario: ${scenario.hinge}\nVariation: ${variation}\nReal source for inspiration: ${reference.ref} (${reference.court ?? "reported judgment"}). ${reference.text} Adapt the legal conflict and factual pattern for the assigned forum. Change at least two material facts so the published outcome does not settle the moot.`
@@ -58,7 +59,15 @@ Return only JSON with string title, string facts and array of string issues.`,
         },
         { role: "user", content: assignment },
       ],
-      { temperature: 0.9, maxTokens: 750, jsonMode: true, signal: req.signal }
+      {
+        temperature: 0.9,
+        maxTokens: 750,
+        jsonMode: true,
+        timeoutMs: 10_000,
+        // A suspended mobile connection should get a prepared brief before
+        // the client's 50-second watchdog declares the sitting stalled.
+        signal: AbortSignal.any([req.signal, AbortSignal.timeout(30_000)]),
+      }
     );
     const problem: MootProblem = {
       ...parseBrief(result.content), proceeding, side,
@@ -66,14 +75,12 @@ Return only JSON with string title, string facts and array of string issues.`,
     };
     return NextResponse.json({ problem });
   } catch (err) {
-    const reason = err instanceof Error ? err.message : "Problem generation failed";
-    return NextResponse.json(
-      {
-        error: "Problem generation failed",
-        reason,
-        quota: /quota|rate.?limit|429/i.test(reason),
-      },
-      { status: 502 }
-    );
+    if (req.signal.aborted) return new Response(null, { status: 499 });
+    console.warn("[problem] Text providers unavailable; using prepared moot:", err);
+    const problem: MootProblem = {
+      ...fallbackBrief(sector.id, draw), proceeding, side,
+      reference: reference ? { kind: "inspired", id: reference.id, title: reference.title, citation: reference.citation, url: reference.url } : undefined,
+    };
+    return NextResponse.json({ problem, prepared: true });
   }
 }

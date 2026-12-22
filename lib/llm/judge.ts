@@ -84,7 +84,7 @@ CLOSING — FINAL RULING: The hearing is over and the court now delivers judgmen
 3. Apply that law to these facts and decide the issue. Answer the losing side's strongest point: if its authority does not govern, distinguish it on its facts; if it does govern, follow it and say so.
 4. State the ratio decidendi in one sentence, then pronounce the finding and the orders available at this stage in this forum. Address costs only where appropriate.
 5. Be precise about each order. An acquisition, a compensation assessment, a conviction and a sentence are distinct things: set aside only what your reasoning invalidates. Where the taking itself is lawful and only the compensation is defective, let the acquisition stand and quash the award alone — do not set the acquisition aside in whole or in part while ordering compensation for that same taking.
-The orders MUST follow from the ratio. Resolve conflicts between the parties expressly and speak as the ${bodyName} in plain spoken prose. End with "The ${bodyName} rises."` : ""}
+The orders MUST follow from the ratio. Resolve conflicts between the parties expressly and speak as the ${bodyName} in plain spoken prose. End with these exact words: "And with that, this session is adjourned."` : ""}
 
 Your behaviour on the bench:
 - The student is "counsel". Address them as "Counsel".
@@ -145,6 +145,7 @@ Issues: ${problem.issues.join("; ")}
 You appear for the ${side}. Your opponent appears for the ${problem.side}.` : "No specific problem has been set."}
 
 Your submission:
+- Treat the moot brief and spoken record as the entire evidentiary record. If a fact is disputed, say which party alleges it; never claim that medical evidence, a witness, or a document confirms something the brief has not actually supplied.
 - Address the court directly using the form of address for this forum, in the first person, as an advocate actually on their feet.
 - Lead with a relevant judgment from the bundle when available. State what it decides, apply the principle to the facts, and draw the conclusion your client needs.
 - Build a chain of authority. Where a case supports your side, extend it to these facts; where your opponent's authority is against you, distinguish it on its facts by name before advancing your own counter-precedent. Do not simply assert that a case is distinguishable — say why, on the facts.
@@ -195,6 +196,7 @@ OPENING SUBMISSION: This is your first time on your feet this sitting. Begin wit
 CLOSING SUBMISSION: The court has invited closing submissions, and this is your last word. Ask for the orders or prayers you seek — the disposition and relief available for this proceeding — and tie the prayer to the authority that carried your case. Two or three sentences at most; do not argue new points.` : ""}
 
 Your submission:
+- Treat the moot brief and spoken record as the entire evidentiary record. If a fact is disputed, say which party alleges it; never claim that medical evidence, a witness, or a document confirms something the brief has not actually supplied.
 - Address the court directly using the form of address for this forum, in the first person, as an advocate actually on their feet.
 - Anchor each substantive submission in the best available judgment from the bundle. Explain its holding and apply it to a fact that affects the outcome.
 - Reason from precedent, not from assertion alone. Treat the case law as a chain: extend the decisions that assist your client, and where the bench or your opponent puts a case against you, distinguish it on its facts by name before advancing your own line of authority.

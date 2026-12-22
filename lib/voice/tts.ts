@@ -13,7 +13,7 @@
 // speakAudio() expects for lip-sync.
 
 import { normalizeSpokenNumerals } from "@/lib/llm/text";
-import { shortenPauses } from "./pauses";
+import { padTrailingSilence, shortenPauses } from "./pauses";
 import { clearHighlight, highlightWord } from "./reading-guide";
 import { RESPONDENT_VOICE } from "./respondent";
 
@@ -26,6 +26,8 @@ export type SpeechForLipsync = {
 };
 
 type AudioClip = { text: string; audio: Float32Array; sampleRate: number; times?: number[][] };
+
+export const SENTENCE_PAUSE_MS = 420;
 
 type TtsResponse =
   | { type: "ready" }
@@ -74,7 +76,7 @@ async function speakOneRemote(
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ text, voice, wordTimings: text !== "." }),
-    signal: AbortSignal.timeout(voice === RESPONDENT_VOICE ? 30_000 : 18_000),
+    signal: AbortSignal.timeout(voice === RESPONDENT_VOICE ? 52_000 : 18_000),
   });
 
   if (res.status === 429 && voice === RESPONDENT_VOICE) {
@@ -223,6 +225,9 @@ async function speakOne(
  * worker init entirely.
  */
 export async function preloadTTS(voice?: string): Promise<void> {
+  // A disposable probe costs one scarce Gemini request per sitting. The
+  // respondent's remote voice is checked by the first real submission.
+  if (voice === RESPONDENT_VOICE) return;
   if (voice === RESPONDENT_VOICE ? useRemoteRespondentTTS : useRemoteTTS) {
     try {
       // Lightweight probe — synthesize a tiny string to confirm the API works.
@@ -309,7 +314,7 @@ function levelSamples(samples: Float32Array): { rms: number; gain: number } {
   return { rms, gain };
 }
 
-function toSpeech(clip: AudioClip): SpeechForLipsync {
+function toSpeech(clip: AudioClip, pauseAfter = false): SpeechForLipsync {
   const { text, sampleRate } = clip;
   const { audio: samples, times } = shortenPauses(clip.audio, sampleRate, clip.times);
   const { rms, gain } = levelSamples(samples);
@@ -319,8 +324,9 @@ function toSpeech(clip: AudioClip): SpeechForLipsync {
   );
   // AudioBuffer's bare constructor avoids spinning up (and leaking until GC)
   // a whole AudioContext per synthesized sentence.
-  const buffer = new AudioBuffer({ length: samples.length, sampleRate, numberOfChannels: 1 });
-  buffer.getChannelData(0).set(samples);
+  const playback = pauseAfter ? padTrailingSilence(samples, sampleRate, SENTENCE_PAUSE_MS) : samples;
+  const buffer = new AudioBuffer({ length: playback.length, sampleRate, numberOfChannels: 1 });
+  buffer.getChannelData(0).set(playback);
   const words = text.trim().split(/\s+/);
   if (times?.length === words.length && times.every(([start, end]) => Number.isFinite(start) && end >= start)) {
     return { text, audio: buffer, words, wtimes: times.map(t => t[0]), wdurations: times.map(t => t[1] - t[0]) };
@@ -329,25 +335,19 @@ function toSpeech(clip: AudioClip): SpeechForLipsync {
 }
 
 /** Rough sentence split, for callers that hand over a whole block of text. */
-export function speechSegments(text: string, voice?: string): string[] {
+export function speechSegments(text: string, _voice?: string): string[] {
   // Preserve context such as "No. 1993" before splitting at punctuation.
   const spoken = normalizeSpokenNumerals(text.trim());
+  // Gemini has a per-request quota. An advocate turn fits in one clip and
+  // Gemini supplies the natural sentence cadence within it.
+  if (_voice === RESPONDENT_VOICE) return spoken ? [spoken] : [];
   const sentences = spoken
-    .split(/(?<=[.!?])(?<!\b(?:No|Cap|Art|Chap|Para|Reg|S|Ss)\.)\s+/i)
+    .split(/(?<=[.!?])(?<!\b(?:No|Cap|Art|Chap|Para|Reg|S|Ss|Dr|Mr|Mrs|Ms|Prof|Hon|Ltd)\.)\s+/i)
     .map((s) => s.trim())
     .filter(Boolean);
-  // Short respondent clips let the first recording load during the preceding speaker.
-  // A long Gemini recording can otherwise hold the handover for several seconds.
-  const limit = voice === RESPONDENT_VOICE ? 135 : 220;
-  // Give the voice the next sentence as context for the pause at a full stop.
-  // Keep longer submissions in short clips so playback can start promptly.
-  const clips: string[] = [];
-  for (const sentence of sentences) {
-    const last = clips.length - 1;
-    if (last >= 0 && clips[last].length + sentence.length < limit) clips[last] += " " + sentence;
-    else clips.push(sentence);
-  }
-  return clips;
+  // One sentence per clip gives every full stop the same audible beat.
+  // The following clips are synthesized ahead of playback below.
+  return sentences;
 }
 
 /**
@@ -382,7 +382,7 @@ export function prefetchSpeech(text: string, voice?: string): void {
   // Two sentences: the first covers the speaker change, the second covers the
   // first sentence's full stop. A single short opener ("Yes, Counsel.") would
   // otherwise leave the following sentence to a cold round-trip.
-  for (const sentence of speechSegments(text, voice).slice(0, 2)) {
+  for (const sentence of speechSegments(text, voice).slice(0, voice === RESPONDENT_VOICE ? 1 : 2)) {
     const key = clipKey(sentence, voice);
     if (prefetchedClips.has(key)) continue;
     const pending = speakOne(sentence, voice);
@@ -443,13 +443,13 @@ export async function* synthesizeStream(
     while (queue.length >= SYNTH_LOOKAHEAD) {
       const clip = await queue.shift()!;
       if (!clip.audio.length) continue;
-      yield toSpeech(clip);
+      yield toSpeech(clip, true);
     }
   }
   while (queue.length) {
     const clip = await queue.shift()!;
     if (!clip.audio.length) continue;
-    yield toSpeech(clip);
+    yield toSpeech(clip, queue.length > 0);
   }
 }
 
@@ -467,9 +467,14 @@ export function speakFallback(text: string, signal: AbortSignal, voice?: string)
     }
     const u = new SpeechSynthesisUtterance(normalizeSpokenNumerals(text));
     if (voice === RESPONDENT_VOICE) {
-      const ugandanVoice = speechSynthesis.getVoices().find((candidate) => /^en[-_]ug$/i.test(candidate.lang));
-      if (!ugandanVoice) return resolve(false);
-      u.voice = ugandanVoice;
+      // OS voice catalogs differ. Prefer Ugandan English, then another
+      // African English locale; do not substitute an unrelated accent.
+      const voices = speechSynthesis.getVoices();
+      const africanEnglish = ["UG", "KE", "TZ", "NG", "GH", "ZA"]
+        .map((region) => voices.find((candidate) => new RegExp(`^en[-_]${region}$`, "i").test(candidate.lang)))
+        .find(Boolean);
+      if (!africanEnglish) return resolve(false);
+      u.voice = africanEnglish;
     }
     u.lang = u.voice?.lang ?? "en-GB";
     u.rate = voice === "godfrey" ? 0.9 : 0.95;

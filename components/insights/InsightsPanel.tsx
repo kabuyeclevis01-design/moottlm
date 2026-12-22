@@ -133,7 +133,7 @@ export function MatterOverlay({ watching = false }: { watching?: boolean }) {
   const problemErrorReason = useSession((s) => s.problemErrorReason);
   const retryProblem = useSession((s) => s.retryProblem);
   return (
-    <details className="group border-b border-stone-800 bg-[#12100d]/95 backdrop-blur xl:hidden">
+    <details className="group hidden border-b border-stone-800 bg-[#12100d]/95 backdrop-blur lg:block xl:hidden">
       <summary className="flex cursor-pointer list-none items-center gap-2 px-4 py-2.5 text-sm hover:bg-stone-900/60 focus-visible:outline focus-visible:outline-2 focus-visible:outline-amber-500">
         <span className="text-base leading-none">⚖️</span>
         <span className="min-w-0 flex-1">

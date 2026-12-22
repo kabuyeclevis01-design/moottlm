@@ -1,5 +1,6 @@
 import { matchingProvisions } from "./provisions";
 import { CURATED_CASES, mootReferenceCase, rankTortAuthorities } from "./curated";
+import { sourceQuestions } from "./source-questions";
 import { authoritiesNamedIn, nameKey } from "./cited";
 import { embed } from "@/lib/rag/embeddings";
 import { retrieve, type LegalChunk } from "@/lib/rag/store";
@@ -57,6 +58,16 @@ export const CASE_SUBMISSION_RULE = [
   "Prefer Ugandan appellate authority, then relevant local cases. Identify foreign judgments as persuasive. Cite only authorities that genuinely support the point and copy their names, report references and section numbers from the bundle.",
   "If the bundle has no relevant judgment, use a supplied provision or a legal principle. Never supply a guessed case, holding, or section number.",
 ].join(" ");
+
+/** Keep the real judgment useful as precedent without treating the moot as its replay. */
+export function sourceCaseAdvocacyRule(referenceId?: string): string {
+  const reference = mootReferenceCase(referenceId);
+  if (!reference) return "";
+  const questions = sourceQuestions(reference.id);
+  return `\n\nSOURCE JUDGMENT FOR THIS MOOT (private preparation, not an announcement to the court): ${reference.ref}. The supplied summary says: ${reference.text}
+The bench may test analogous disputes: ${questions.join(" ")}
+At your first relevant substantive opportunity, cite this real judgment by its supplied name and citation. Explain only the holding or legal reasoning actually supported by the authority bundle, then apply or distinguish it against a disputed fact in THIS moot and explain the consequence for your party. Use other verified cases or provisions from the bundle to strengthen or answer that reasoning. If this judgment does not govern the fictional facts, say precisely why and rely on a better supplied authority. Never claim that this moot has the same parties, evidence, procedural history or result as the real case. Do not call the case the source of the simulation.`;
+}
 
 function casesCited(text: string, bundle: Authority[]): Authority[] {
   const normal = ` ${nameKey(text)} `;

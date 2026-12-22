@@ -466,6 +466,8 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
             import("@met4citizen/talkinghead/modules/lipsync-en.mjs"),
           ]);
           if (disposed || !mountRef.current) return;
+          const compactScreen = window.matchMedia("(max-width: 1023px)").matches;
+          const devicePixelRatio = window.devicePixelRatio || 1;
           head = new TalkingHead(mountRef.current, {
             lipsyncModules: [],
             lipsyncLang: "en",
@@ -480,8 +482,10 @@ export const JudgeAvatar = forwardRef<JudgeAvatarHandle, Props>(
             // display renders 4x the pixels by default. Cap the effective
             // ratio at 1.25 — a big GPU/memory cut for a talking head, and
             // drop to 24fps (film rate) from 30.
-            modelPixelRatio: Math.min(1, 1.25 / (window.devicePixelRatio || 1)),
-            modelFPS: 24,
+            modelPixelRatio: compactScreen
+              ? Math.min(0.75, 0.9 / devicePixelRatio)
+              : Math.min(1, 1.25 / devicePixelRatio),
+            modelFPS: compactScreen ? 20 : 24,
           }) as unknown as TalkingHeadInstance;
           head.lipsync.en = new LipsyncEn();
           // Kick off the ~80MB Kokoro download NOW, concurrently with the

@@ -38,3 +38,14 @@ export function shortenPauses(audio: Float32Array, sampleRate: number, times?: n
   };
   return { audio: trimmed, times: times?.map(pair => pair.map(remap)) };
 }
+
+/** Make the quiet tail at least this long without stacking a second pause on it. */
+export function padTrailingSilence(audio: Float32Array, sampleRate: number, milliseconds: number) {
+  let quietFrames = 0;
+  for (let i = audio.length - 1; i >= 0 && Math.abs(audio[i]) <= 0.002; i--) quietFrames++;
+  const missingFrames = Math.max(0, Math.round(sampleRate * milliseconds / 1000) - quietFrames);
+  if (!missingFrames) return audio;
+  const padded = new Float32Array(audio.length + missingFrames);
+  padded.set(audio);
+  return padded;
+}

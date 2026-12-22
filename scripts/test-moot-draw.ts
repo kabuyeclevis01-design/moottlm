@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { LAW_SECTORS } from "../lib/sectors";
-import { drawMoot, parseBrief } from "../lib/moot-generation";
+import { drawMoot, fallbackBrief, parseBrief } from "../lib/moot-generation";
 import { hearingBody, opposingRole, proceedingFor, type MootProblem } from "../lib/moot";
 import { arcSystemPrompt, counselSystemPrompt, judgeSystemPrompt } from "../lib/llm/judge";
 
@@ -19,6 +19,13 @@ for (const { id } of LAW_SECTORS) {
     const roles: readonly string[] = proceedingFor(draw).roles;
     assert.ok(roles.includes(draw.side));
     assert.notEqual(draw.proceeding, previous?.proceeding);
+    const prepared = fallbackBrief(id, draw);
+    assert.ok(prepared.title && prepared.facts && prepared.issues.length >= 2);
+    assert.ok(prepared.facts.includes(proceedingFor(draw).roles[0]));
+    if (draw.proceeding === "magistrates-criminal") {
+      assert.match(prepared.title, /^Uganda v /);
+      assert.doesNotMatch(prepared.facts, /decision below/i);
+    }
     if (draw.reference) {
       assert.ok(draw.scenario.forums.includes(draw.proceeding));
       anchored++;

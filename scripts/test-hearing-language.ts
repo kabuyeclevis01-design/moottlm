@@ -24,8 +24,9 @@ async function test() {
   assert.deepEqual(speechSegments(line, "baobab"), [spoken]);
   assert.equal(normalizeSpokenNumerals("In one thousand nine hundred and eighty-three"), "In nineteen eighty three");
   assert.equal(normalizeSpokenNumerals("Section 1983, UGX 1983 and 1983 shillings"), "Section 1983, UGX 1983 and 1983 shillings");
-  assert.deepEqual(speechSegments("All rise. The court is in session.", "godfrey"), ["All rise. The court is in session."]);
+  assert.deepEqual(speechSegments("All rise. The court is in session.", "godfrey"), ["All rise.", "The court is in session."]);
   assert.deepEqual(speechSegments("Much obliged, my Lord. The first point concerns duty. The second point concerns the disputed medical evidence.", "british-ugandan"), ["Much obliged, my Lord. The first point concerns duty. The second point concerns the disputed medical evidence."]);
+  assert.deepEqual(speechSegments("Dr. Kato spoke. Counsel replied.", "baobab"), ["Dr. Kato spoke.", "Counsel replied."]);
   assert.deepEqual(speechSegments("Exhibit No. 1983 is dated 1903.", "baobab"), ["Exhibit No. 1983 is dated nineteen oh three."]);
 
   // Capture exactly what the public endpoint sends to the appellant's voice.
@@ -68,6 +69,24 @@ async function test() {
       assert.equal(wav.readUInt32LE(40), 2);
     }
     assert.equal(limitedRequests, 2);
+
+    // When Gemini's last model is also limited, the respondent remains audible
+    // through the independent female Rime voice.
+    globalThis.fetch = async (url, init) => {
+      if (String(url).includes("generativelanguage.googleapis.com")) {
+        return new Response(null, { status: 429, headers: { "Retry-After": "3600" } });
+      }
+      const request = JSON.parse(String(init?.body));
+      assert.equal(request.speaker, "cove");
+      assert.equal(request.modelId, "mistv3");
+      return new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "audio/mp3" } });
+    };
+    const fallback = await POST(new NextRequest("http://localhost/api/tts", {
+      method: "POST", body: JSON.stringify({ text: line, voice: "british-ugandan" }),
+    }));
+    assert.equal(fallback.status, 200);
+    assert.equal(fallback.headers.get("X-Voice-Provider"), "rime-fallback");
+    assert.deepEqual([...new Uint8Array(await fallback.arrayBuffer())], [1, 2, 3]);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalGemini === undefined) delete process.env.GEMINI_TTS_API_KEY;

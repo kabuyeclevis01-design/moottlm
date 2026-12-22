@@ -20,16 +20,18 @@ export function MobileSessionNav({
   active,
   onChange,
   recordCount = 0,
+  activity,
 }: {
   active: MobileSessionTab;
   onChange: (tab: MobileSessionTab) => void;
   recordCount?: number;
+  activity?: string;
 }) {
   return (
     <nav
       role="tablist"
       aria-label="Session panels"
-      className="flex shrink-0 border-b border-stone-800 bg-[#0d0b09] lg:hidden"
+      className="flex w-full min-w-0 shrink-0 border-b border-stone-800 bg-[#0d0b09] lg:hidden"
     >
       {TABS.map((tab) => {
         const selected = tab.id === active;
@@ -40,11 +42,12 @@ export function MobileSessionNav({
             role="tab"
             aria-selected={selected}
             onClick={() => onChange(tab.id)}
-            className={`relative flex min-h-11 flex-1 items-center justify-center gap-1.5 px-3 text-sm font-medium transition ${
+            className={`relative flex min-h-11 min-w-0 flex-1 flex-col items-center justify-center px-2 text-sm font-medium transition ${
               selected ? "text-amber-300" : "text-stone-400 active:bg-stone-900"
             }`}
           >
-            {tab.label}
+            <span className="flex items-center gap-1.5">
+              {tab.label}
             {tab.id === "record" && recordCount > 0 && (
               <span
                 className={`rounded-full px-1.5 py-px text-[10px] tabular-nums ${
@@ -54,6 +57,12 @@ export function MobileSessionNav({
                 }`}
               >
                 {recordCount}
+              </span>
+            )}
+            </span>
+            {tab.id === "court" && activity && (
+              <span className="max-w-28 truncate text-[10px] font-normal text-amber-400/80" aria-live="off">
+                {activity}
               </span>
             )}
             {selected && (

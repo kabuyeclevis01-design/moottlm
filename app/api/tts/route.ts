@@ -99,6 +99,37 @@ async function synthesizeKorePreview(text: string, key: string, base: string, si
 const respondentModels = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview"];
 const retryAt = new Map<string, number>();
 
+/** A separate female voice keeps the respondent audible during Gemini outages. */
+async function respondentRimeFallback(text: string, token: string | undefined, signal: AbortSignal): Promise<Response | null> {
+  if (!token || signal.aborted) return null;
+  try {
+    const res = await fetch("https://users.rime.ai/v1/rime-tts", {
+      method: "POST",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]),
+      headers: {
+        Authorization: `Bearer ${token}`,
+        "Content-Type": "application/json",
+        Accept: "audio/mp3",
+      },
+      body: JSON.stringify({ text, speaker: "cove", modelId: "mistv3", lang: "en" }),
+    });
+    if (!res.ok) {
+      console.warn(`[TTS API] Respondent fallback returned ${res.status}`);
+      return null;
+    }
+    return new NextResponse(await res.arrayBuffer(), {
+      headers: {
+        "Content-Type": res.headers.get("Content-Type") || "audio/mp3",
+        "Cache-Control": "no-store",
+        "X-Voice-Provider": "rime-fallback",
+      },
+    });
+  } catch (err) {
+    if (!signal.aborted) console.warn("[TTS API] Respondent fallback failed:", err);
+    return null;
+  }
+}
+
 /**
  * POST /api/tts
  *
@@ -126,23 +157,28 @@ export async function POST(req: NextRequest) {
     const geminiKey = directKey || process.env.GEMINI_API_KEY;
     const gateway = directKey ? undefined : process.env.GOOGLE_GEMINI_BASE_URL;
     if (!geminiKey) {
+      const fallback = await respondentRimeFallback(spokenText, token, req.signal);
+      if (fallback) return fallback;
       return NextResponse.json({ error: "Respondent voice unavailable" }, { status: 501 });
     }
     try {
       const base = gateway || "https://generativelanguage.googleapis.com";
-      const signal = AbortSignal.any([req.signal, AbortSignal.timeout(26_000)]);
+      const signal = AbortSignal.any([req.signal, AbortSignal.timeout(38_000)]);
       for (const model of respondentModels) {
         if ((retryAt.get(model) || 0) > Date.now()) continue;
         const response = model === "gemini-3.1-flash-tts-preview"
           ? await synthesizeKorePreview(spokenText, geminiKey, base, signal)
           : await synthesizeRespondent(spokenText, geminiKey, base, signal, model);
         if (response.ok) return response;
+        console.warn(`[TTS API] Respondent ${model} returned ${response.status}`);
         if (response.status === 429) {
           const after = response.headers.get("Retry-After") || "60";
           const until = /^\d+$/.test(after) ? Date.now() + Number(after) * 1000 : Date.parse(after);
           retryAt.set(model, Number.isFinite(until) ? until : Date.now() + 60_000);
         }
       }
+      const fallback = await respondentRimeFallback(spokenText, token, req.signal);
+      if (fallback) return fallback;
       const next = Math.min(...respondentModels.map(model => retryAt.get(model) || 0));
       const seconds = Math.ceil((next - Date.now()) / 1000);
       return NextResponse.json({ error: "Respondent voice temporarily unavailable" }, {
@@ -151,6 +187,8 @@ export async function POST(req: NextRequest) {
       });
     } catch (err) {
       console.warn("[TTS API] Respondent synthesis failed:", err);
+      const fallback = await respondentRimeFallback(spokenText, token, req.signal);
+      if (fallback) return fallback;
       return NextResponse.json({ error: "Respondent voice unavailable" }, { status: 502 });
     }
   }

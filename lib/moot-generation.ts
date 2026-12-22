@@ -82,3 +82,84 @@ export function parseBrief(raw: string): Pick<MootProblem, "title" | "facts" | "
   return { title: value.title.trim(), facts: value.facts.trim(), issues: value.issues.slice(0, 3),
     proceeding: isProceedingId(value.proceeding) ? value.proceeding : undefined };
 }
+
+/** A usable, open-ended moot when every text provider is temporarily unavailable. */
+export function fallbackBrief(sectorId: string, draw: ReturnType<typeof drawMoot>): Pick<MootProblem, "title" | "facts" | "issues"> {
+  const seeds: Record<string, { title: string; facts: string; issue: string }> = {
+    constitutional: {
+      title: "Nankya v District Office",
+      facts: "A public office denied an application after a hearing, but its written reasons differ from the hearing notes.",
+      issue: "Whether the challenged decision infringes a protected right or exceeds lawful authority",
+    },
+    land: {
+      title: "Kato v Namusoke",
+      facts: "Two neighbours claim the same strip of land, relying on different occupation histories and a disputed survey.",
+      issue: "Which party has proved the better land interest on the available evidence",
+    },
+    company: {
+      title: "Nabirye v Kibuye Holdings Ltd",
+      facts: "A shareholder challenges a company decision recorded in minutes that another director says were never properly approved.",
+      issue: "Whether the disputed company decision was validly made and can be challenged by this party",
+    },
+    criminal: {
+      title: "Uganda v Kato",
+      facts: "A witness identifies the accused near a missing item, but a contemporaneous record gives a different time and location.",
+      issue: "Whether the prosecution has proved every element of the charge beyond reasonable doubt",
+    },
+    tort: {
+      title: "Amina Kato v Kibuye Transport Ltd",
+      facts: "A person was injured near a hazard controlled by another party; the accounts of the warning given and the time of injury differ.",
+      issue: "Whether a duty of care was breached and caused the claimed injury",
+    },
+    contract: {
+      title: "Namara Traders Ltd v Kato Supplies Ltd",
+      facts: "A buyer says goods arrived late and incomplete, while the supplier relies on a disputed delivery acknowledgment.",
+      issue: "Whether the agreement was breached and any loss is recoverable",
+    },
+  };
+  const seed = seeds[sectorId] ?? seeds.contract;
+  const { proceeding, scenario, variation } = draw;
+  const { forum, roles: [first, second] } = proceedingFor({ proceeding });
+  const appeal = proceeding === "supreme-court-appeal" || proceeding === "court-of-appeal" || proceeding === "high-court-appeal";
+  const trial = proceeding === "magistrates-criminal" || proceeding === "high-court-criminal";
+  const application = proceeding === "high-court-application";
+  const title = sectorId === "criminal"
+    ? trial ? "Uganda v Kato" : "Kato v Uganda"
+    : seed.title;
+  const hinge = scenario?.hinge ?? seed.facts;
+  const detail = scenario
+    ? variation.includes("digital")
+      ? "A recent message appears to support both accounts depending on when it was sent."
+      : variation.includes("objective support")
+        ? "Each account has some independent support, but neither resolves the decisive event."
+        : variation.includes("threshold")
+          ? "The parties also dispute whether the requested remedy is available at this stage."
+          : "The apparent precedent has a material factual difference that the parties contest."
+    : variation;
+  const stage = appeal
+    ? "The decision below adopted one account; the appellant says the disputed evidence was overlooked, while the respondent asks that the decision stand."
+    : application
+      ? "The applicant seeks interim protection pending trial; the respondent says the evidence is too uncertain for a temporary order."
+      : trial
+        ? "The prosecution seeks a conviction; the accused disputes the inference of guilt and asks to be acquitted."
+        : `The ${first} seeks a finding and relief; the ${second} disputes liability and asks that the claim be dismissed.`;
+  return {
+    title: `${title} — ${forum}`,
+    facts: [
+      hinge,
+      detail,
+      `The ${first} relies on a dated record and one witness, while the ${second} questions when the record was made and offers a different account.`,
+      stage,
+      "Neither side accepts the other's account of the decisive event.",
+      "The court must decide what the evidence proves and which finding or order follows at this stage.",
+    ].join(" "),
+    issues: [
+      seed.issue,
+      "How the conflicting witness and documentary evidence should be weighed",
+      appeal ? "Whether the decision below should stand, be varied or be set aside"
+        : application ? "Whether interim relief is justified before the merits are decided"
+          : trial ? "Whether the proper finding is conviction or acquittal"
+            : "What relief, if any, is available in this proceeding",
+    ],
+  };
+}
