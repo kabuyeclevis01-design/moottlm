@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { useSession, type Speaker, type TranscriptEntry } from "@/lib/store";
 import { hearingBody, proceedingFor, type PartyRole } from "@/lib/moot";
 import { LAW_SECTORS } from "@/lib/sectors";
+import { DIFFICULTIES } from "@/lib/difficulty";
 import { HEAR_OPPOSING, type CourtPhase, type CounselPhase, type MootProblem, type SessionDifficulty } from "@/lib/llm/judge";
 import { JudgeAvatar, type JudgeAvatarHandle } from "@/components/courtroom/JudgeAvatar";
 import {
@@ -685,6 +686,16 @@ export function SimulationSession({
                 {s.emoji} {s.name}
               </option>
             ))}
+          </select>
+          <select
+            value={difficulty}
+            onChange={(event) => router.push(`/session/${newId()}?mode=simulate&sector=${encodeURIComponent(sectorId)}&difficulty=${event.target.value}`)}
+            disabled={phase === "running"}
+            aria-label="Simulation difficulty"
+            title="Choose the difficulty before calling the court to order"
+            className="max-w-[6.5rem] rounded-md border border-stone-700 bg-stone-900 px-1.5 py-1 text-xs text-stone-300 disabled:opacity-50 sm:max-w-none sm:text-sm"
+          >
+            {DIFFICULTIES.map((option) => <option key={option.id} value={option.id}>{option.icon} {option.label}</option>)}
           </select>
           <span className="hidden shrink-0 rounded-full border border-sky-800/60 bg-sky-950/40 px-2 py-0.5 text-xs text-sky-300 sm:inline-flex">
             🎭 Simulation

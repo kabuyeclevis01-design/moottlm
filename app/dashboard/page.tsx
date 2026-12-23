@@ -3,6 +3,7 @@ import { LAW_SECTORS } from "@/lib/sectors";
 import { PastSessions } from "@/components/dashboard/PastSessions";
 import { LocalProgress } from "@/components/dashboard/LocalProgress";
 import { SectorCard } from "@/components/dashboard/SectorCard";
+import { SimulationEntry } from "@/components/dashboard/SimulationEntry";
 import { SiteDisclaimer } from "@/components/SiteDisclaimer";
 
 export default async function Dashboard({
@@ -54,19 +55,7 @@ export default async function Dashboard({
           </section>
 
           <div className="order-1 grid gap-3 sm:grid-cols-2 sm:gap-4 lg:order-2 lg:mt-10">
-            <div className="rounded-lg border border-stone-800 bg-stone-900/60 p-4">
-              <Link
-                href={`/session/new?mode=simulate${selected ? `&sector=${selected}` : ""}`}
-                className="block transition"
-              >
-                <h2 className="font-medium">🎭 Watch a moot</h2>
-                <p className="mt-1 text-sm leading-relaxed text-stone-400">
-                  The bench and both advocates argue a problem end to end while you listen. Up to
-                  seven minutes — useful before your first time on your feet.
-                </p>
-                <p className="mt-2 text-xs text-sky-400">Open ↗</p>
-              </Link>
-            </div>
+            <SimulationEntry sectorId={selected} />
             <Link
               href="/session/bring"
               className="rounded-lg border border-stone-800 bg-stone-900/60 p-4 transition hover:border-amber-600/60"

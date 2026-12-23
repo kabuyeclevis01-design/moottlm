@@ -4,6 +4,7 @@ import { useState } from "react";
 import Link from "next/link";
 import type { LawSector } from "@/lib/sectors";
 import type { SessionDifficulty } from "@/lib/llm/judge";
+import { DIFFICULTIES } from "@/lib/difficulty";
 
 export function SectorCard({
   sector,
@@ -13,12 +14,6 @@ export function SectorCard({
   isSelected?: boolean;
 }) {
   const [difficulty, setDifficulty] = useState<SessionDifficulty>("moderate");
-
-  const difficulties: { id: SessionDifficulty; label: string; icon: string; desc: string }[] = [
-    { id: "easy", label: "Easy", icon: "🟢", desc: "Gentle bench, guiding hints, core principles" },
-    { id: "moderate", label: "Moderate", icon: "🟡", desc: "Firm questions on the evidence and law" },
-    { id: "supreme", label: "Supreme", icon: "🔥", desc: "Intensive scrutiny in the assigned forum" },
-  ];
 
   return (
     <div
@@ -42,12 +37,12 @@ export function SectorCard({
             Session Difficulty:
           </label>
           <div className="mt-1.5 grid grid-cols-3 gap-1 rounded-lg border border-stone-800 bg-stone-950/60 p-1">
-            {difficulties.map((d) => (
+            {DIFFICULTIES.map((d) => (
               <button
                 key={d.id}
                 type="button"
                 onClick={() => setDifficulty(d.id)}
-                title={d.desc}
+                title={d.description}
                 className={`flex items-center justify-center gap-1 rounded-md px-2 py-2 text-xs font-medium transition sm:py-1 ${
                   difficulty === d.id
                     ? d.id === "easy"
@@ -64,7 +59,7 @@ export function SectorCard({
             ))}
           </div>
           <p className="mt-1.5 text-[11px] text-stone-400 italic">
-            {difficulties.find((d) => d.id === difficulty)?.desc}
+            {DIFFICULTIES.find((d) => d.id === difficulty)?.description}
           </p>
         </div>
       </div>

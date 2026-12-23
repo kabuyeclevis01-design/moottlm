@@ -1,6 +1,6 @@
 import { CourtroomSession } from "@/components/courtroom/CourtroomSession";
 import { SimulationSession } from "@/components/courtroom/SimulationSession";
-import type { SessionDifficulty } from "@/lib/llm/judge";
+import { parseDifficulty } from "@/lib/difficulty";
 
 export default async function SessionPage({
   params,
@@ -15,8 +15,9 @@ export default async function SessionPage({
   }>;
 }) {
   const { id } = await params;
-  const { sector: requestedSector = "constitutional", difficulty = "moderate", mode, case: caseDocumentId } =
+  const { sector: requestedSector = "constitutional", difficulty: requestedDifficulty, mode, case: caseDocumentId } =
     await searchParams;
+  const difficulty = parseDifficulty(requestedDifficulty);
   const sector = requestedSector === "tax" ? "tort" : requestedSector;
 
   if (mode === "simulate") {
@@ -26,7 +27,7 @@ export default async function SessionPage({
         key={`${id}-${sector}-${difficulty}`}
         sessionId={id}
         sectorId={sector}
-        difficulty={difficulty as SessionDifficulty}
+        difficulty={difficulty}
       />
     );
   }
@@ -35,7 +36,7 @@ export default async function SessionPage({
     <CourtroomSession
       sessionId={id}
       sectorId={sector}
-      difficulty={difficulty as SessionDifficulty}
+      difficulty={difficulty}
       caseDocumentId={caseDocumentId}
     />
   );
