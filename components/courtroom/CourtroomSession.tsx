@@ -198,6 +198,24 @@ export function CourtroomSession({
           if (cancelled) return;
         }
       }
+      if (!cancelled && !caseDocumentId) {
+        try {
+          const res = await fetch("/api/problem", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sectorId, difficulty, previous: previousMoot(sectorId, sessionId), preparedOnly: true }),
+            signal: ctl.signal,
+          });
+          const data = await res.json();
+          if (res.ok && data.problem) {
+            setProblem(data.problem);
+            setProblemError(false);
+            return;
+          }
+        } catch {
+          // The visible retry remains available when the server cannot respond.
+        }
+      }
       if (!cancelled) setProblemError(true, reason);
     })();
     return () => {

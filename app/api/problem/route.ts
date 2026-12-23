@@ -12,9 +12,11 @@ export async function POST(req: NextRequest) {
   let sectorId: string;
   let difficulty: SessionDifficulty = "moderate";
   let previous: { proceeding?: ProceedingId; referenceId?: string } | undefined;
+  let preparedOnly = false;
   try {
     const body = await req.json();
     sectorId = body.sectorId;
+    preparedOnly = body.preparedOnly === true;
     if (body.previous) {
       previous = {
         proceeding: isProceedingId(body.previous.proceeding) ? body.previous.proceeding : undefined,
@@ -39,6 +41,15 @@ export async function POST(req: NextRequest) {
   }[difficulty];
   const draw = drawMoot(sector.id, Math.random, previous);
   const { proceeding, side, scenario, reference, variation } = draw;
+  if (preparedOnly) {
+    return NextResponse.json({
+      problem: {
+        ...fallbackBrief(sector.id, draw), proceeding, side,
+        reference: reference ? { kind: "inspired", id: reference.id, title: reference.title, citation: reference.citation, url: reference.url } : undefined,
+      } satisfies MootProblem,
+      prepared: true,
+    });
+  }
 
   const assignment = reference
     ? `Scenario: ${scenario.hinge}\nVariation: ${variation}\nReal source for inspiration: ${reference.ref} (${reference.court ?? "reported judgment"}). ${reference.text} Adapt the legal conflict and factual pattern for the assigned forum. Change at least two material facts so the published outcome does not settle the moot.`

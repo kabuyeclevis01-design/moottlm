@@ -246,6 +246,25 @@ export function SimulationSession({
         }
       }
       if (!cancelled) {
+        try {
+          const res = await fetch("/api/problem", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ sectorId, difficulty, previous: previousMoot(sectorId, sessionId), preparedOnly: true }),
+            signal: ctl.signal,
+          });
+          const data = await res.json();
+          if (res.ok && data.problem) {
+            setProblem(data.problem);
+            setProblemError(false);
+            setPhase("idle");
+            return;
+          }
+        } catch {
+          // Keep the original error and offer manual retry.
+        }
+      }
+      if (!cancelled) {
         setProblemError(true, reason);
         setPhase("error");
       }
