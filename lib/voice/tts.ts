@@ -559,11 +559,14 @@ export function abortAllSpeech() {
 
 /** Helper to play SpeechForLipsync directly without a talking head.
  *  `speed` adjusts playback rate (default 1 — natural rate). */
-export function playSpeech(speech: SpeechForLipsync, speed = 1): Promise<void> {
+export async function playSpeech(speech: SpeechForLipsync, speed = 1): Promise<void> {
   abortAllSpeech();
+  unlockAudio();
+  // resume() is asynchronous. The first clip can arrive while the context is
+  // still suspended, especially on mobile after the page regains focus.
+  if (sharedCtx?.state === "suspended") await sharedCtx.resume();
   return new Promise((resolve, reject) => {
     try {
-      unlockAudio();
       const ctx = sharedCtx;
       if (ctx?.state !== "running") throw new Error("Browser audio playback is suspended");
       logRemote(`[TTS] Playing audio, state: ${ctx.state}, duration: ${speech.audio.duration}s, speed: ${speed}x`);

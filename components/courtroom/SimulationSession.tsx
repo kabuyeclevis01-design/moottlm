@@ -352,8 +352,13 @@ export function SimulationSession({
     for (const [index, line] of lines.entries()) {
       if (signal.aborted) return;
       if (lines[index + 1]) prefetchSpeech(lines[index + 1], VOICES[speaker]);
-      const played = await speakAloud(line, VOICES[speaker], signal);
+      let played = await speakAloud(line, VOICES[speaker], signal);
+      if (!played && !signal.aborted) {
+        await sleep(300);
+        played = await speakAloud(line, VOICES[speaker], signal);
+      }
       if (!played && !signal.aborted) setNotice((current) => current || AUDIO_UNAVAILABLE);
+      else if (played) setNotice((current) => current === AUDIO_UNAVAILABLE ? "" : current);
       if (lines[index + 1]) await sleep(SENTENCE_PAUSE_MS);
     }
   }, []);
