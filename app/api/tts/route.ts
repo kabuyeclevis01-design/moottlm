@@ -15,6 +15,7 @@ const ARCANA_VOICES = new Set(["moyo_david"]);
 
 /** Route internal courtroom roles to user-selected ElevenLabs voice IDs. */
 function elevenVoiceId(voice?: string): string | undefined {
+  if (voice === "baobab") return process.env.ELEVENLABS_FIRST_COUNSEL_VOICE_ID;
   if (voice === RESPONDENT_VOICE) return process.env.ELEVENLABS_RESPONDENT_VOICE_ID;
   if (voice === "frost") return process.env.ELEVENLABS_JUDGE_VOICE_ID;
   if (voice === "godfrey") return process.env.ELEVENLABS_CLERK_VOICE_ID;
