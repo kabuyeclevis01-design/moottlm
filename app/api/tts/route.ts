@@ -13,6 +13,38 @@ export const dynamic = "force-dynamic";
 const CODA_VOICES = new Set(["marlu", "astra", "godfrey", "orion", "belle", "baobab", "frost", "lintel"]);
 const ARCANA_VOICES = new Set(["moyo_david"]);
 
+/** Route internal courtroom roles to user-selected ElevenLabs voice IDs. */
+function elevenVoiceId(voice?: string): string | undefined {
+  if (voice === RESPONDENT_VOICE) return process.env.ELEVENLABS_RESPONDENT_VOICE_ID;
+  if (voice === "frost") return process.env.ELEVENLABS_JUDGE_VOICE_ID;
+  if (voice === "godfrey") return process.env.ELEVENLABS_CLERK_VOICE_ID;
+  return undefined;
+}
+
+async function synthesizeElevenLabs(text: string, voice: string | undefined, signal: AbortSignal): Promise<Response | null> {
+  const key = process.env.ELEVENLABS_API_KEY;
+  const voiceId = elevenVoiceId(voice);
+  if (!key || !voiceId || !/^[A-Za-z0-9]{20}$/.test(voiceId)) return null;
+  try {
+    const res = await fetch(`https://api.elevenlabs.io/v1/text-to-speech/${voiceId}?output_format=mp3_44100_128`, {
+      method: "POST",
+      headers: { "xi-api-key": key, "Content-Type": "application/json", Accept: "audio/mpeg" },
+      body: JSON.stringify({ text, model_id: "eleven_flash_v2_5" }),
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15_000)]),
+    });
+    if (!res.ok) {
+      console.warn(`[TTS API] ElevenLabs ${voice ?? "voice"} returned ${res.status}`);
+      return null;
+    }
+    return new NextResponse(await res.arrayBuffer(), {
+      headers: { "Content-Type": "audio/mpeg", "Cache-Control": "no-store", "X-Voice-Provider": "elevenlabs" },
+    });
+  } catch (err) {
+    if (!signal.aborted) console.warn(`[TTS API] ElevenLabs ${voice ?? "voice"} failed:`, err);
+    return null;
+  }
+}
+
 async function synthesizeRespondent(text: string, apiKey: string, baseUrl: string, signal: AbortSignal, model: string) {
   const res = await fetch(
     `${baseUrl.replace(/\/+$/, "").replace(/\/v1beta$/, "")}/v1beta/interactions`,
@@ -152,6 +184,8 @@ export async function POST(req: NextRequest) {
   }
 
   const spokenText = normalizeSpokenNumerals(body.text);
+  const elevenAudio = await synthesizeElevenLabs(spokenText, body.voice, req.signal);
+  if (elevenAudio) return elevenAudio;
   if (body.voice === RESPONDENT_VOICE) {
     const directKey = process.env.GEMINI_TTS_API_KEY;
     const geminiKey = directKey || process.env.GEMINI_API_KEY;
