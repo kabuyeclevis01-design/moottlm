@@ -67,7 +67,9 @@ export function rankTortAuthorities(
       const overlap = [...labelWords].filter((term) => term.length > 4 && terms.has(term)).length;
       return { entry, score: exactTopics * 5 + overlap };
     })
-    .filter(({ score }) => score >= (sectorId === "tort" ? 0 : 4))
+    // A case can still be useful as a general tort authority. A statutory
+    // section must match this dispute before counsel is invited to cite it.
+    .filter(({ entry, score }) => score >= (sectorId === "tort" && entry.source === "case" ? 0 : sectorId === "tort" ? 5 : 4))
     .sort((a, b) => b.score - a.score)
     .slice(0, k)
     .map(({ entry }) => entry);

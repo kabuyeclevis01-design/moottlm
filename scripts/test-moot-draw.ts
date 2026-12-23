@@ -3,6 +3,7 @@ import { LAW_SECTORS } from "../lib/sectors";
 import { drawMoot, fallbackBrief, parseBrief } from "../lib/moot-generation";
 import { hearingBody, opposingRole, proceedingFor, type MootProblem } from "../lib/moot";
 import { arcSystemPrompt, counselSystemPrompt, judgeSystemPrompt } from "../lib/llm/judge";
+import { rankTortAuthorities } from "../lib/kb/curated";
 
 let state = 42;
 const random = () => {
@@ -50,6 +51,10 @@ assert.equal(opposingRole(tribunal), "complainant");
 assert.equal(hearingBody(tribunal), "tribunal");
 assert.match(judgeSystemPrompt("constitutional", tribunal, false, "moderate", "closing-invite-first"), /Invite counsel for the complainant alone/);
 assert.match(counselSystemPrompt("constitutional", tribunal, "moderate", "respondent", "opening"), /May it please the Tribunal/);
+assert.match(counselSystemPrompt("constitutional", tribunal, "moderate", "respondent", "opening", "male", true), /chronological order/);
+assert.deepEqual(rankTortAuthorities("drainage excavation obstructs access", { sectorId: "tort", sources: ["statute"], k: 2 }), []);
+assert.deepEqual(rankTortAuthorities("local authority drainage works obstruct access", { sectorId: "tort", sources: ["statute"], k: 2 }), []);
+assert.ok(rankTortAuthorities("workplace injury from unsafe machinery", { sectorId: "tort", sources: ["statute"], k: 2 }).some((entry) => entry.ref.includes("section 13")));
 assert.match(arcSystemPrompt("constitutional", tribunal), /"winner": "complainant" \| "respondent"/);
 const trial: MootProblem = { ...brief, side: "accused", proceeding: "magistrates-criminal" };
 assert.equal(opposingRole(trial), "prosecution");

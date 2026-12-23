@@ -147,6 +147,7 @@ async function fetchTurn(opts: {
         scope,
         problem,
         phase: phase === "closing-prayers" || phase === "opening" ? phase : undefined,
+        introduceMatter: speaker === "first" && phase === "opening",
         voiceGender: VOICE_GENDER[speaker],
         transcript: transcript.slice(-14),
       }),

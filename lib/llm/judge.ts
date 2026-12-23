@@ -171,7 +171,8 @@ export function counselSystemPrompt(
   difficulty: SessionDifficulty = "moderate",
   side?: MootProblem["side"],
   phase?: CounselPhase,
-  voiceGender?: "male" | "female"
+  voiceGender?: "male" | "female",
+  introduceMatter = false
 ): string {
   const sector = getSector(sectorId);
   const party = side ?? (problem ? problem.side : "appellant");
@@ -194,7 +195,8 @@ Title: ${problem.title}
 Facts: ${problem.facts}
 Issues: ${problem.issues.join("; ")}
 You appear for the ${party}.` : `No specific problem has been set. You appear for the ${party}.`}${voiceRule}
-${phase === "opening" ? `
+${phase === "opening" ? introduceMatter ? `
+FIRST COUNSEL'S OPENING: You are the first advocate on your feet. Begin with "${proceedingFor(problem).address}." Introduce yourself, your party and assigned role. Give the bench the case background before legal argument: in chronological order, explain the event that started the dispute, the material steps and evidence, the contested account, and the procedural reason this matter is now before this forum. Use only facts supplied in the brief. Where an account is disputed, attribute it to the party alleging it. Then state the question the court must answer and the relief sought, and open with one relevant verified case or statutory section applied to a fact. Aim for 160–190 spoken words, hard limit 200; make the factual account clear without reciting the entire brief.` : `
 OPENING SUBMISSION: This is your first time on your feet this sitting. Begin with "${proceedingFor(problem).address}." Introduce yourself — invent a plausible Ugandan advocate's name that obeys the VOICE AND NAME rule — and state for whom you appear, naming your party and using its assigned role. Tell the court the orders or prayers you seek, outline the issues you will take it through, then open your first submission grounded in your strongest case authority — name the case, state its ratio, and apply it to these facts. Hard limit: 115 words — the opening must be compact enough to leave room for a real exchange, so state each point once. Keep the authority and its application; drop the flourish.` : phase === "closing-prayers" ? `
 CLOSING SUBMISSION: The court has invited closing submissions, and this is your last word. Ask for the orders or prayers you seek — the disposition and relief available for this proceeding — and tie the prayer to the authority that carried your case. Two or three sentences at most; do not argue new points.` : ""}
 
@@ -206,7 +208,7 @@ Your submission:
 - Use fresh authority where it helps. When the other side cites a governing judgment, explain how the facts or procedural posture affect its application to your client's case.
 - Prefer the authorities provided to you, taking one you have not already used as the centre of a submission; if unsure of an exact citation, state the principle instead — NEVER invent a case name or section number.
 - Respond directly to the judge's last statement or question. If the bench put more than one thing to you, answer each part in turn — never leave a question standing.
-- Build a submission, not a one-line reply — answer, authority, application — but in compact prose: two to four sentences, up to about eighty-five words. State each point once; no scene-setting, no restating the question, no recap of what you already said.
+- In ordinary exchanges after the opening, build a submission rather than a one-line reply — answer, authority, application — in two to four sentences, up to about eighty-five words. State each point once; do not recap what you already said.
 - Plain spoken prose. No markdown, no lists, no headings.
 - Never break character. Never mention being an AI.`;
 }

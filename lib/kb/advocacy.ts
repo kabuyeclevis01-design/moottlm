@@ -49,7 +49,10 @@ export async function advocacyBundle(query: string, sectorId: string, scope: str
     ...curatedCases,
     ...general.filter((entry) => entry.source === "case"),
   ]).slice(0, 6);
-  const provisions = distinct([...curatedStatutes, ...general.filter((entry) => entry.source !== "case")]).slice(0, 4);
+  const queryNames = nameKey(query);
+  const retrievedProvisions = general.filter((entry) => entry.source !== "case" &&
+    (sectorId !== "tort" || queryNames.includes(nameKey(entry.title))));
+  const provisions = distinct([...curatedStatutes, ...retrievedProvisions]).slice(0, 4);
   return [...caseBundle, ...provisions];
 }
 

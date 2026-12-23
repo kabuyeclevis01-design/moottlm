@@ -22,6 +22,8 @@ type CounselRequest = {
   scope?: string;
   /** "opening" for a side's first submission; "closing-prayers" for its last. */
   phase?: CounselPhase;
+  /** The first advocate in a watched moot introduces the case background. */
+  introduceMatter?: boolean;
   /** The voice this advocate is heard in; the invented name must match it. */
   voiceGender?: "male" | "female";
 };
@@ -43,6 +45,7 @@ export async function POST(req: NextRequest) {
   const ownTag = side === problemSide ? "counsel" : "opposing";
   const alreadySpoke = body.transcript.some((turn) => turn.speaker === ownTag);
   const phase = body.phase === "opening" && alreadySpoke ? undefined : body.phase;
+  const introduceMatter = phase === "opening" && body.introduceMatter === true;
 
   const recent = body.transcript.slice(-8).reverse();
   const lastJudge = recent.find((t) => t.speaker === "judge");
@@ -93,7 +96,9 @@ export async function POST(req: NextRequest) {
   // in the final turn is what the model actually acts on.
   const ask =
     phase === "opening"
-      ? `\n\n(This is your OPENING submission: begin "${proceedingFor(body.problem).address}", introduce yourself by name, state for whom you appear and name your assigned role — state the orders you seek, outline your issues, then open your first submission on your strongest authority: name the case or provision, state its ratio, and apply it to these facts. Hard limit: 115 words — count them, and stop at the limit rather than crowding in more points. Where a statute in the bundle governs that issue, give its rule alongside the case and apply both to the disputed fact.)`
+      ? introduceMatter
+        ? `\n\n(You are the FIRST advocate to address the court. Begin "${proceedingFor(body.problem).address}" and introduce yourself and your party. Before citing law, give the court a short but complete chronological background from the brief: what began the dispute, what each side did or alleges, the decisive event and contested evidence, and how the matter reached this forum. Explain why the court must decide it now. Mark disputed facts as allegations. Then identify the live issue, the order you seek, and one verified case or governing section that frames your first argument. Aim for 160–190 spoken words, never more than 200. Do not add facts or a prior judgment absent from the brief.)`
+        : `\n\n(This is your OPENING submission: begin "${proceedingFor(body.problem).address}", introduce yourself by name, state for whom you appear and name your assigned role — state the orders you seek, outline your issues, then open your first submission on your strongest authority: name the case or provision, state its ratio, and apply it to these facts. Hard limit: 115 words — count them, and stop at the limit rather than crowding in more points. Where a statute in the bundle governs that issue, give its rule alongside the case and apply both to the disputed fact.)`
       : phase === "closing-prayers"
         ? "\n\n(This is your CLOSING submission: state the disposition and relief available in this proceeding. Two sentences at most. Do not argue new points.)"
         : "\n\n(It is your turn to speak. Make your submission in two to four sentences, about eighty-five words at most — answer, authority, application, stated once. Ground it in an authority you have not already made the centre of a submission.)";
@@ -111,7 +116,8 @@ export async function POST(req: NextRequest) {
           body.difficulty,
           side,
           phase,
-          body.voiceGender
+          body.voiceGender,
+          introduceMatter
         ) +
         context +
         weightGuide +
