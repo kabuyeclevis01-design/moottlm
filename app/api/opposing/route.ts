@@ -62,6 +62,9 @@ export async function POST(req: NextRequest) {
       return `YOUR OPPONENT: ${t.text}`;
     })
     .join("\n");
+  const exchangeCue = lastCounsel && !opening
+    ? `\n\nCOUNSEL'S LIVE POINT: ${lastCounsel.text.slice(0, 900)}\nIn your next submission, identify one concrete proposition counsel has just advanced and answer it through the bench. Say what you accept or contest, then apply a verified case or provision to the disputed fact. Do not offer a standalone speech or a generic statement of disagreement.`
+    : "";
 
   const ledger = authorityLedger({
     transcript: body.transcript,
@@ -83,7 +86,7 @@ export async function POST(req: NextRequest) {
     },
     {
       role: "user",
-      content: `${record}\n\nBENCH: Let me hear from counsel for the ${side}.${opening ? ` Open with "${proceedingFor(body.problem).address}." State your party’s position and the relief or finding sought before making your first argument.` : ""}`,
+      content: `${record}\n\nBENCH: Let me hear from counsel for the ${side}.${opening ? ` Open with "${proceedingFor(body.problem).address}." State your party’s position and the relief or finding sought before making your first argument.` : ""}${exchangeCue}`,
     },
   ];
 

@@ -141,7 +141,7 @@ export async function submitWithAuthorities(
     try {
       result = await chat([...messages,
         { role: "assistant", content: result.content },
-        { role: "user", content: `Your draft named an authority absent from the verified bundle. Rewrite with only these verified citations: ${allowed}. Remove unsupported judgments, legislation and section numbers. If none fits, argue the principle without a named citation. Keep the legal challenge and word limit.` },
+        { role: "user", content: `Your draft named an authority absent from the verified bundle. Rewrite with only these verified citations: ${allowed}. Remove unsupported judgments, legislation and section numbers. If none fits, argue the principle without a named citation. Preserve your specific answer to opposing counsel and keep the word limit.` },
       ], { ...options, temperature: 0.1, timeoutMs: 8_000 });
     } catch {
       // The safe local filter below still runs if correction is unavailable.
@@ -161,7 +161,7 @@ export async function submitWithAuthorities(
       const revision = await chat([
         ...messages,
         { role: "assistant", content: result.content },
-        { role: "user", content: `Revise that submission within the same word limit. Use ${target === 2 ? "a distinct judgment for each live issue" : "an on-point judgment"} if the bundle supports it. Give the exact case name and citation, explain the rule, and apply it to these facts.${needsProvision ? ` Also cite and apply one governing section, naming its Act, from these verified provisions only: ${statutoryOptions.map((entry) => `${entry.ref} — ${entry.text}`).join("; ")}. Choose a section only if it governs a live issue.` : " Retain any applicable statutory rule and its application."} Keep the sound argument if no additional authority genuinely fits.` },
+        { role: "user", content: `Revise that submission within the same word limit. Use ${target === 2 ? "a distinct judgment for each live issue" : "an on-point judgment"} if the bundle supports it. Give the exact case name and citation, explain the rule, and apply it to these facts.${needsProvision ? ` Also cite and apply one governing section, naming its Act, from these verified provisions only: ${statutoryOptions.map((entry) => `${entry.ref} — ${entry.text}`).join("; ")}. Choose a section only if it governs a live issue.` : " Retain any applicable statutory rule and its application."} Preserve any specific answer to opposing counsel. Keep the sound argument if no additional authority genuinely fits.` },
       ], { ...options, temperature: 0.3, timeoutMs: 8_000 });
       const revisedCitations = casesCited(revision.content, bundle);
       const addsProvision = !usesProvision && citesProvision(revision.content, bundle);

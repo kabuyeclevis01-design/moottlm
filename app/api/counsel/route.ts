@@ -48,6 +48,13 @@ export async function POST(req: NextRequest) {
   const lastJudge = recent.find((t) => t.speaker === "judge");
   const opponentTag = side === problemSide ? "opposing" : "counsel";
   const lastOpponent = recent.find((t) => t.speaker === opponentTag);
+  const lastOwnIndex = body.transcript.findLastIndex((turn) => turn.speaker === ownTag);
+  const lastOpponentIndex = body.transcript.findLastIndex((turn) => turn.speaker === opponentTag);
+  const ownTurns = body.transcript.filter((turn) => turn.speaker === ownTag).length;
+  // Two turns in three answer an intervening opposing submission. The third
+  // lets counsel develop an issue without making every reply sound formulaic.
+  const replyToOpponent = phase !== "opening" && phase !== "closing-prayers" &&
+    lastOpponent && lastOpponentIndex > lastOwnIndex && ownTurns % 3 !== 0;
   const query = [
     lastJudge?.text,
     lastOpponent?.text,
@@ -90,6 +97,9 @@ export async function POST(req: NextRequest) {
       : phase === "closing-prayers"
         ? "\n\n(This is your CLOSING submission: state the disposition and relief available in this proceeding. Two sentences at most. Do not argue new points.)"
         : "\n\n(It is your turn to speak. Make your submission in two to four sentences, about eighty-five words at most — answer, authority, application, stated once. Ground it in an authority you have not already made the centre of a submission.)";
+  const exchangeCue = replyToOpponent
+    ? `\n\nOPPOSING COUNSEL'S LIVE POINT: ${lastOpponent.text.slice(0, 900)}\nAddress the bench. Begin by identifying one concrete claim opposing counsel just made, then answer it: accept its limited force, dispute its premise, or distinguish its authority on a material fact. Connect that answer to your own verified case or provision and the order you seek. Do not use a generic phrase such as "my learned friend is wrong" without naming the point.`
+    : "";
 
   const messages: ChatMessage[] = [
     {
@@ -111,7 +121,7 @@ export async function POST(req: NextRequest) {
     },
     {
       role: "user",
-      content: `${record}${ask}`,
+      content: `${record}${ask}${exchangeCue}`,
     },
   ];
 

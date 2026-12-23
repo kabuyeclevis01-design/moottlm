@@ -66,6 +66,7 @@ const CLOSING_MS = 180_000;
 const MAX_TURNS = 28;
 // Leave a short beat once the previous speaker has finished.
 const TURN_GAP_MS = 1400;
+const VERDICT_PAUSE_MS = 7000;
 const AUDIO_UNAVAILABLE = "Audio is unavailable for this turn. The hearing continues in the transcript.";
 
 const OPENING_RUN: BenchSpeaker[] = [
@@ -195,6 +196,7 @@ export function SimulationSession({
   const [readTurn, setReadTurn] = useState<(() => void) | null>(null);
   const [retryTurn, setRetryTurn] = useState<(() => void) | null>(null);
   const [notice, setNotice] = useState("");
+  const [verdictPause, setVerdictPause] = useState(false);
   // The line the clerk is speaking, shown while his voice is heard. He opens
   // the sitting and announces its close; the rest of the court never uses it.
   const [clerkLine, setClerkLine] = useState<string | null>(null);
@@ -370,6 +372,7 @@ export function SimulationSession({
     judgeRef.current?.stop();
     setCurrentSpeaker(null);
     setClerkLine(null);
+    setVerdictPause(false);
     setPhase("finished");
     setStatus("idle");
   };
@@ -380,6 +383,7 @@ export function SimulationSession({
     runningRef.current = true;
     setPhase("running");
     setNotice("");
+    setVerdictPause(false);
     const ctl = new AbortController();
     ctlRef.current = ctl;
     const t0 = Date.now();
@@ -496,6 +500,10 @@ export function SimulationSession({
         const announcement = `The court has heard both sides' closing submissions. The judge will now deliver the final verdict.`;
         setCurrentSpeaker(null);
         setSubtitle("");
+        setVerdictPause(true);
+        await sleep(VERDICT_PAUSE_MS);
+        setVerdictPause(false);
+        if (ctl.signal.aborted || !runningRef.current) break;
         setClerkLine(announcement);
         try {
           await speak("clerk", announcement);
@@ -666,6 +674,7 @@ export function SimulationSession({
 
     runningRef.current = false;
     setCurrentSpeaker(null);
+    setVerdictPause(false);
     setPhase("finished");
   };
 
@@ -680,6 +689,15 @@ export function SimulationSession({
   const countdown = `${Math.floor(remaining / 60_000)}:${String(
     Math.floor((remaining % 60_000) / 1000)
   ).padStart(2, "0")}`;
+  const preparingLine = phaseKey === "running" && !clerkLine && !retryTurn && !readTurn
+    ? verdictPause
+      ? "The bench considers its decision…"
+      : currentSpeaker && !subtitle
+        ? currentSpeaker === "judge"
+          ? "The bench considers the submission…"
+          : `Counsel for the ${proceedingFor(problem).roles[currentSpeaker === "first" ? 0 : 1]} prepares a submission…`
+        : null
+    : null;
 
   return (
     <div className="flex h-dvh w-full min-w-0 flex-col overflow-x-hidden bg-[#0d0b09] text-stone-100">
@@ -755,7 +773,7 @@ export function SimulationSession({
         active={mobileTab}
         onChange={(tab) => { if (tab === "brief") setVisitedBrief(true); setMobileTab(tab); }}
         recordCount={transcript.length}
-        activity={clerkLine ? "Clerk" : currentSpeaker === "judge" ? "Judge" : currentSpeaker ? `Counsel for ${proceedingFor(problem).roles[currentSpeaker === "first" ? 0 : 1]}` : phase === "running" ? "Preparing" : undefined}
+        activity={clerkLine ? "Clerk" : verdictPause ? "Bench considers" : preparingLine ? (currentSpeaker === "judge" ? "Bench considers" : "Counsel prepares") : currentSpeaker === "judge" ? "Judge" : currentSpeaker ? `Counsel for ${proceedingFor(problem).roles[currentSpeaker === "first" ? 0 : 1]}` : phase === "running" ? "Preparing" : undefined}
       />
 
       <div className="relative min-h-0 min-w-0 flex-1">
@@ -777,7 +795,7 @@ export function SimulationSession({
               onReady={() => setStatus("idle")}
               onError={() => setStatus("idle", "Audio-only mode")}
             />
-            {(currentSpeaker || subtitle || clerkLine) && (
+            {(currentSpeaker || subtitle || clerkLine || preparingLine) && (
               <div className="absolute inset-x-0 bottom-24 flex flex-col items-center gap-2 px-6">
                 {clerkLine && (
                   <p className="rounded-lg bg-black/70 px-4 py-2 text-center text-sm text-stone-300 backdrop-blur">
@@ -785,7 +803,13 @@ export function SimulationSession({
                     <ReadingGuide>{clerkLine}</ReadingGuide>
                   </p>
                 )}
-                <span
+                {preparingLine && (
+                  <div role="status" aria-live="polite" className="flex max-w-full items-center gap-2 rounded-full border border-amber-500/30 bg-black/75 px-4 py-2 text-center text-xs text-amber-200 shadow-lg backdrop-blur">
+                    <span aria-hidden className="h-3.5 w-3.5 shrink-0 animate-spin rounded-full border-2 border-amber-300/30 border-t-amber-300 motion-reduce:animate-none" />
+                    <span>{preparingLine}</span>
+                  </div>
+                )}
+                {currentSpeaker && !preparingLine && <span
                   className={`rounded-full px-3 py-0.5 text-xs font-medium ${
                     currentSpeaker === "judge"
                       ? "bg-amber-500/20 text-amber-300"
@@ -795,7 +819,7 @@ export function SimulationSession({
                   }`}
                 >
                   {currentSpeaker === "judge" ? proceedingFor(problem).forum : currentSpeaker ? `Counsel for the ${proceedingFor(problem).roles[currentSpeaker === "first" ? 0 : 1]}` : ""}
-                </span>
+                </span>}
                 {subtitle && !clerkLine && (
                   <div className="max-h-40 max-w-xl overflow-y-auto rounded-lg bg-black/70 px-4 py-2 text-center text-sm text-stone-200 backdrop-blur">
                     <ReadingGuide>{subtitle}</ReadingGuide>
