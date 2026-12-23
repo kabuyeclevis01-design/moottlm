@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { createCitationNormalizer, normalizeCitations, normalizeSpokenNumerals } from "../lib/llm/text";
 import { matchingProvisions } from "../lib/kb/provisions";
+import { TORT_AUTHORITIES } from "../lib/kb/curated";
+import { unsupportedAuthorityMentions } from "../lib/kb/advocacy";
 import { shortenPauses } from "../lib/voice/pauses";
 import { speechSegments } from "../lib/voice/tts";
 import { POST } from "../app/api/tts/route";
@@ -24,6 +26,8 @@ async function test() {
   assert.deepEqual(speechSegments(line, "baobab"), [spoken]);
   assert.equal(normalizeSpokenNumerals("In one thousand nine hundred and eighty-three"), "In nineteen eighty three");
   assert.equal(normalizeSpokenNumerals("Section 1983, UGX 1983 and 1983 shillings"), "Section 1983, UGX 1983 and 1983 shillings");
+  assert.equal(normalizeSpokenNumerals("KB Ltd v Kato and KB Ltd. vs Uganda"), "K B Limited versus Kato and K B Limited versus Uganda");
+  assert.equal(normalizeSpokenNumerals("Kato v. Uganda"), "Kato versus Uganda");
   assert.deepEqual(speechSegments("All rise. The court is in session.", "godfrey"), ["All rise.", "The court is in session."]);
   assert.deepEqual(speechSegments("Much obliged, my Lord. The first point concerns duty. The second point concerns the disputed medical evidence.", "british-ugandan"), ["Much obliged, my Lord. The first point concerns duty. The second point concerns the disputed medical evidence."]);
   assert.deepEqual(speechSegments("Dr. Kato spoke. Counsel replied.", "baobab"), ["Dr. Kato spoke.", "Counsel replied."]);
@@ -98,6 +102,10 @@ async function test() {
   assert.equal(matchingProvisions("Are the lost profits too remote? Consider damages.", "contract")[0]?.ref, "Contracts Act, section 60");
   assert.deepEqual(matchingProvisions("Was a contract formed?", "contract"), []);
   assert.deepEqual(matchingProvisions("Are the lost profits too remote? Consider damages.", "criminal"), []);
+  const statutes = TORT_AUTHORITIES.filter((entry) => entry.source === "statute");
+  assert.deepEqual(unsupportedAuthorityMentions("Section 6 of the Law Reform (Miscellaneous Provisions) Act applies.", statutes), []);
+  assert.deepEqual(unsupportedAuthorityMentions("Section 13 of the Occupational Safety and Health Act applies.", statutes), []);
+  assert.deepEqual(unsupportedAuthorityMentions("Section 999 of the Occupational Safety and Health Act applies.", statutes), ["Section 999"]);
   console.log("Hearing language checks passed.");
 }
 void test();

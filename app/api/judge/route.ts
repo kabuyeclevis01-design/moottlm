@@ -1,17 +1,16 @@
 import { hearingBody, opposingRole, proceedingFor, type PartyRole } from "@/lib/moot";
-import { matchingProvisions } from "@/lib/kb/provisions";
+import { advocacyBundle, removeUnsupportedAuthoritySentences } from "@/lib/kb/advocacy";
 import { mootReferenceCase } from "@/lib/kb/curated";
 import { sourceQuestions } from "@/lib/kb/source-questions";
 import { NextRequest, NextResponse } from "next/server";
 import { chat, type ChatMessage } from "@/lib/llm/provider";
 import { chatStream } from "@/lib/llm/stream";
-import { retrieve, formatContext } from "@/lib/rag/store";
+import { formatContext } from "@/lib/rag/store";
 import type { Authority } from "@/lib/coach/types";
 import type { Speaker } from "@/lib/store";
 import { loadCitedCases, formatCitedCases, authoritiesNamedIn } from "@/lib/kb/cited";
 import { judgeSystemPrompt, type CourtPhase, type MootProblem, type SessionDifficulty, type JudicialTemperament } from "@/lib/llm/judge";
 import { authorityWeight } from "@/lib/kb/precedent";
-import { removeUnsupportedAuthoritySentences } from "@/lib/kb/advocacy";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -106,11 +105,7 @@ export async function POST(req: NextRequest) {
   let authorities: Authority[] = [];
   if (query) {
     try {
-      const chunks = await retrieve(query, {
-        k: 6,
-        sectorId: body.sectorId,
-        scope: body.scope ?? null,
-      });
+      const chunks = await advocacyBundle(query, body.sectorId, body.scope ?? null, body.problem?.reference?.id);
       context = formatContext(chunks);
       authorities = chunks.map(({ id, source, ref, title, text, url, court, verified }) => ({
         id,
@@ -126,12 +121,6 @@ export async function POST(req: NextRequest) {
       console.warn("RAG retrieval failed, continuing ungrounded:", err);
     }
   }
-
-  const statutes = matchingProvisions(query, body.sectorId).filter(
-    (provision) => !authorities.some((entry) => entry.ref === provision.ref)
-  );
-  context += formatContext(statutes);
-  authorities.push(...statutes);
 
   const reference = mootReferenceCase(body.problem?.reference?.id);
   if (reference) {

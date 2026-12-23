@@ -83,12 +83,24 @@ export function unsupportedAuthorityMentions(draft: string, bundle: Authority[])
   const sections = [...draft.matchAll(/\b(?:section|s\.)\s*(\d+[A-Za-z]?)\b/gi)]
     .map((match) => match[0])
     .filter((section) => !bundle.some((entry) => entry.verified !== false && entry.source === "statute" &&
-      new RegExp(`\\b(?:section|s\\.)\\s*${section.match(/\d+[A-Za-z]?/)?.[0]}\\b`, "i").test(`${entry.ref} ${entry.title}`)));
+      sectionNumbers(entry).includes(section.match(/\d+[A-Za-z]?/)?.[0] ?? "")));
   const citations = [...draft.matchAll(/\[\d{4}\]\s+UG(?:SC|CA|CC|HC|HCCD)\s+\d+/gi)]
     .map((match) => match[0])
     .filter((citation) => !bundle.some((entry) => entry.verified !== false &&
       nameKey(entry.ref).includes(nameKey(citation))));
   return [...new Set([...cases, ...acts, ...sections, ...citations])];
+}
+
+function sectionNumbers(entry: Authority): string[] {
+  const list = entry.ref.match(/\bsections?\s+((?:\d+[A-Za-z]?(?:\(\d+\))*\s*(?:,|and)?\s*)+)/i)?.[1];
+  return list ? [...list.matchAll(/\d+[A-Za-z]?(?:\(\d+\))*/g)].map((match) => match[0].split("(")[0]) : [];
+}
+
+function citesProvision(text: string, bundle: Authority[]): boolean {
+  const normal = nameKey(text);
+  return bundle.some((entry) => entry.source === "statute" && entry.verified !== false &&
+    normal.includes(nameKey(entry.title)) && sectionNumbers(entry).some((number) =>
+      new RegExp(`\\b(?:section|sections|s\\.)\\s*${number}\\b`, "i").test(text)));
 }
 
 export function removeUnsupportedAuthoritySentences(draft: string, bundle: Authority[]): string {
@@ -139,21 +151,21 @@ export async function submitWithAuthorities(
     result = { ...result, content: removeUnsupportedAuthoritySentences(result.content, bundle) || "The opponent has not established that proposition on the record. I ask the court to test the disputed element against the evidence supplied in the brief." };
   }
   let cited = casesCited(result.content, bundle);
-  const normalizedDraft = nameKey(result.content);
-  const usesProvision = bundle.some((entry) =>
-    entry.source !== "case" && entry.title && normalizedDraft.includes(nameKey(entry.title))
-  );
-  const caseTarget = phase === "opening" && !usesProvision ? 2 : 1;
+  const statutoryOptions = bundle.filter((entry) => entry.source === "statute" && entry.verified !== false && sectionNumbers(entry).length);
+  const usesProvision = citesProvision(result.content, bundle);
+  const caseTarget = phase === "opening" && statutoryOptions.length === 0 ? 2 : 1;
   const target = Math.min(caseTarget, bundle.filter((entry) => entry.source === "case").length);
-  if (phase !== "closing-prayers" && !options.signal?.aborted && cited.length < target) {
+  const needsProvision = phase === "opening" && statutoryOptions.length > 0 && !usesProvision;
+  if (phase !== "closing-prayers" && !options.signal?.aborted && (cited.length < target || needsProvision)) {
     try {
       const revision = await chat([
         ...messages,
         { role: "assistant", content: result.content },
-        { role: "user", content: `Revise that submission within the same word limit. Use ${target === 2 ? "a distinct judgment for each live issue" : "an on-point judgment"} if the bundle supports it. Give the exact case name and citation, explain the rule, and apply it to these facts. Retain any applicable statutory rule and its application. Keep the sound argument if there is no additional judgment that genuinely fits.` },
+        { role: "user", content: `Revise that submission within the same word limit. Use ${target === 2 ? "a distinct judgment for each live issue" : "an on-point judgment"} if the bundle supports it. Give the exact case name and citation, explain the rule, and apply it to these facts.${needsProvision ? ` Also cite and apply one governing section, naming its Act, from these verified provisions only: ${statutoryOptions.map((entry) => `${entry.ref} — ${entry.text}`).join("; ")}. Choose a section only if it governs a live issue.` : " Retain any applicable statutory rule and its application."} Keep the sound argument if no additional authority genuinely fits.` },
       ], { ...options, temperature: 0.3, timeoutMs: 8_000 });
       const revisedCitations = casesCited(revision.content, bundle);
-      if (revisedCitations.length > cited.length) {
+      const addsProvision = !usesProvision && citesProvision(revision.content, bundle);
+      if (revisedCitations.length >= Math.min(cited.length, 1) && (revisedCitations.length > cited.length || addsProvision)) {
         result = revision;
         cited = revisedCitations;
       }

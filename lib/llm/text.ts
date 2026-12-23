@@ -89,7 +89,12 @@ function expandYears(text: string): string {
 
 /** Spell out spoken years and list numbers while preserving the written record. */
 export function normalizeSpokenNumerals(text: string): string {
-  return expandYears(expandArticles(text)).replace(
+  const spoken = expandYears(expandArticles(text))
+    .replace(/\bLtd\.?(?=\s+(?:v|vs)\.?\s)/gi, "Limited")
+    .replace(/\bLtd\b/gi, "Limited")
+    .replace(/\bKB\b/g, "K B")
+    .replace(/\b(?:v|vs)\.?(?=[\s,;:)\]}"'’—–-]|$)/gi, "versus");
+  return spoken.replace(
     /\((x|ix|viii|vii|vi|v|iv|iii|ii|i)\)/gi,
     (match, roman: string) => ROMAN_READINGS[roman.toLowerCase()] ?? match
   );
