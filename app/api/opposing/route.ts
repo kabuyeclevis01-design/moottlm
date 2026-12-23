@@ -5,6 +5,7 @@ import { opposingSystemPrompt, type MootProblem, type SessionDifficulty } from "
 import { formatContext } from "@/lib/rag/store";
 import { advocacyBundle, CASE_SUBMISSION_RULE, sourceCaseAdvocacyRule, submitWithAuthorities } from "@/lib/kb/advocacy";
 import { authorityLedger } from "@/lib/kb/authority-ledger";
+import { authorityWeight } from "@/lib/kb/precedent";
 import type { Speaker } from "@/lib/store";
 
 export const runtime = "nodejs";
@@ -49,6 +50,7 @@ export async function POST(req: NextRequest) {
   const opening = !body.transcript.some((turn) => turn.speaker === "opposing");
   const authorities = await advocacyBundle(query, body.sectorId, scope, body.problem?.reference?.id);
   const context = formatContext(authorities);
+  const weightGuide = `\n\nSTATUS OF SUPPLIED AUTHORITIES IN THIS FORUM:\n${authorities.map((entry) => `- ${entry.ref}: ${authorityWeight(entry, body.problem)}`).join("\n")}\nOnly call an authority binding where marked binding. A governing provision is legislation, not precedent. Unclassified means the court level needs verification.\n`;
 
   // Opposing counsel reads the record as an observer: every prior turn is
   // context, including their own earlier submissions.
@@ -74,6 +76,7 @@ export async function POST(req: NextRequest) {
       content:
         opposingSystemPrompt(body.sectorId, body.problem, body.difficulty) +
         context +
+        weightGuide +
         sourceCaseAdvocacyRule(body.problem?.reference?.kind === "inspired" ? body.problem.reference.id : undefined) +
         ledger +
         `\n\n${CASE_SUBMISSION_RULE}`,

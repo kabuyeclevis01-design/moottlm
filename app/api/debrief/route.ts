@@ -13,7 +13,7 @@ export const dynamic = "force-dynamic";
 // at the default budget the way a single live turn would be.
 export const maxDuration = 120;
 
-type TranscriptEntry = { speaker: Speaker; text: string };
+type TranscriptEntry = { speaker: Speaker; text: string; at?: number };
 
 const SPEAKER_LABEL: Record<Speaker, string> = {
   counsel: "COUNSEL",
@@ -37,6 +37,7 @@ function clampScores(s: Partial<Scores> | undefined): Scores {
     useOfAuthority: n(s?.useOfAuthority),
     structure: n(s?.structure),
     responsiveness: n(s?.responsiveness),
+    confidence: n(s?.confidence),
   };
 }
 
@@ -152,6 +153,8 @@ export async function POST(req: NextRequest) {
         }>(result.content);
         return {
           turnIndex: i,
+          elapsedMs: typeof t.at === "number" && typeof body.transcript[0]?.at === "number"
+            ? Math.max(0, t.at - body.transcript[0].at) : undefined,
           said: t.text,
           inResponseTo: priorJudge?.text,
           couldHaveSaid: parsed.couldHaveSaid ?? "",
@@ -203,6 +206,7 @@ export async function POST(req: NextRequest) {
       useOfAuthority: mean("useOfAuthority"),
       structure: mean("structure"),
       responsiveness: mean("responsiveness"),
+      confidence: mean("confidence"),
     });
   }
 

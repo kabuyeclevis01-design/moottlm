@@ -63,7 +63,7 @@ export function SessionReview({ sessionId }: { sessionId: string }) {
 
   const sector = session ? getSessionSector(session.sectorId) : undefined;
   const ranked = debrief
-    ? (Object.keys(SCORE_LABELS) as (keyof Scores)[]).sort((a, b) => debrief.overall[b] - debrief.overall[a])
+    ? (Object.keys(SCORE_LABELS) as (keyof Scores)[]).filter((key) => Number.isFinite(debrief.overall[key])).sort((a, b) => debrief.overall[b] - debrief.overall[a])
     : [];
 
   if (phase === "loading") {
@@ -205,11 +205,11 @@ export function SessionReview({ sessionId }: { sessionId: string }) {
             <div className="mt-4 grid gap-3 sm:grid-cols-2">
               <p className="rounded-lg bg-emerald-950/30 p-3 text-sm text-emerald-200">
                 <span className="block text-xs uppercase tracking-wide text-emerald-400">Strongest element</span>
-                {SCORE_LABELS[ranked[0]]}: {debrief.overall[ranked[0]]}/100
+                {ranked[0] ? `${SCORE_LABELS[ranked[0]]}: ${debrief.overall[ranked[0]]}/100` : "No score yet"}
               </p>
               <p className="rounded-lg bg-rose-950/30 p-3 text-sm text-rose-200">
                 <span className="block text-xs uppercase tracking-wide text-rose-400">Weakest element</span>
-                {SCORE_LABELS[ranked[ranked.length - 1]]}: {debrief.overall[ranked[ranked.length - 1]]}/100
+                {ranked.length ? `${SCORE_LABELS[ranked[ranked.length - 1]]}: ${debrief.overall[ranked[ranked.length - 1]]}/100` : "No score yet"}
               </p>
             </div>
           </section>
@@ -245,12 +245,13 @@ export function SessionReview({ sessionId }: { sessionId: string }) {
               >
                 <div className="mb-4 flex items-center justify-between">
                   <span className="text-xs font-semibold uppercase tracking-wider text-stone-500">
-                    Submission {n + 1}
+                    Submission {n + 1}{ex.elapsedMs !== undefined ? ` · ${Math.floor(ex.elapsedMs / 60000)}:${String(Math.floor(ex.elapsedMs / 1000) % 60).padStart(2, "0")}` : ""}
                   </span>
                   <span className="rounded-full border border-stone-700 px-2.5 py-0.5 text-xs tabular-nums text-stone-400">
                     {averageScore(ex.scores)}
                   </span>
                 </div>
+                <a href={`#record-${ex.turnIndex}`} className="mb-3 inline-block text-xs text-amber-400 underline underline-offset-2">View this moment in the record</a>
 
                 {ex.inResponseTo && (
                   <div className="mb-4 border-l-2 border-amber-800/60 pl-3">
@@ -288,13 +289,25 @@ export function SessionReview({ sessionId }: { sessionId: string }) {
                 )}
 
                 <div className="mt-4 grid grid-cols-2 gap-x-6 gap-y-2 sm:grid-cols-4">
-                  {(Object.keys(SCORE_LABELS) as (keyof Scores)[]).map((k) => (
+                  {(Object.keys(SCORE_LABELS) as (keyof Scores)[]).filter((key) => Number.isFinite(ex.scores[key])).map((k) => (
                     <ScoreBar key={k} label={SCORE_LABELS[k]} value={ex.scores[k]} compact />
                   ))}
                 </div>
               </article>
             ))}
           </div>
+
+          <section className="mt-10" aria-label="Session transcript">
+            <h2 className="mb-4 text-xl font-semibold">Session record</h2>
+            <div className="space-y-3">
+              {session?.transcript.map((turn, index) => (
+                <article id={`record-${index}`} key={index} className="scroll-mt-6 rounded-lg border border-stone-800 bg-stone-900/30 p-3 text-sm target:border-amber-500">
+                  <p className="mb-1 text-xs font-semibold uppercase text-amber-500">{turn.speaker === "counsel" ? "Your submission" : turn.speaker === "judge" ? "The court" : "Opposing counsel"}{Number.isFinite(turn.at) ? ` · ${Math.floor(Math.max(0, turn.at - session.startedAt) / 60000)}:${String(Math.floor(Math.max(0, turn.at - session.startedAt) / 1000) % 60).padStart(2, "0")}` : ""}</p>
+                  <p className="leading-relaxed text-stone-300">{turn.text}</p>
+                </article>
+              ))}
+            </div>
+          </section>
 
           <div className="mt-10 flex flex-col gap-3 sm:mt-12 sm:flex-row sm:flex-wrap">
             <Link

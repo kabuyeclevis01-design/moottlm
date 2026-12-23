@@ -259,7 +259,7 @@ async function retrieveFromFiles(
 export function formatContext(chunks: LegalChunk[]): string {
   if (chunks.length === 0) return "";
   return (
-    "\n\nAuthorities retrieved for this exchange (an automatic, possibly incomplete selection — prefer these and cite them precisely; you may also rely on other Ugandan law you are certain of, but NEVER guess or invent a section number or case name):\n" +
+    "\n\nVerified authority candidates for this exchange. Cite only a judgment or provision expressly listed below; if none fits, state the principle without a named citation. An unconfirmed item is not authority:\n" +
     chunks
       .map(
         (c) =>

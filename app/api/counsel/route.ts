@@ -5,6 +5,7 @@ import { counselSystemPrompt, type CounselPhase, type MootProblem, type SessionD
 import { formatContext } from "@/lib/rag/store";
 import { advocacyBundle, CASE_SUBMISSION_RULE, sourceCaseAdvocacyRule, submitWithAuthorities } from "@/lib/kb/advocacy";
 import { authorityLedger } from "@/lib/kb/authority-ledger";
+import { authorityWeight } from "@/lib/kb/precedent";
 import type { Speaker } from "@/lib/store";
 
 export const runtime = "nodejs";
@@ -59,6 +60,7 @@ export async function POST(req: NextRequest) {
   const scope = body.scope ?? null;
   const authorities = await advocacyBundle(query, body.sectorId, scope, body.problem?.reference?.id);
   const context = formatContext(authorities);
+  const weightGuide = `\n\nAUTHORITY STATUS IN THIS FORUM:\n${authorities.map((entry) => `- ${entry.ref}: ${authorityWeight(entry, body.problem)}`).join("\n")}\nOnly call a case binding where marked binding.\n`;
 
   // The record is written from the perspective of the side about to speak:
   // whether a "counsel" entry is this advocate's own depends on which side the
@@ -102,6 +104,7 @@ export async function POST(req: NextRequest) {
           body.voiceGender
         ) +
         context +
+        weightGuide +
         sourceCaseAdvocacyRule(body.problem?.reference?.kind === "inspired" ? body.problem.reference.id : undefined) +
         ledger +
         (phase === "closing-prayers" ? "" : `\n\n${CASE_SUBMISSION_RULE}`),

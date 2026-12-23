@@ -14,6 +14,7 @@ export type Authority = {
   ref: string;
   title: string;
   text: string;
+  court?: string | null;
   url?: string;
   /** Named in a submission during this sitting. */
   cited?: boolean;
@@ -26,6 +27,7 @@ export type Scores = {
   useOfAuthority: number;
   structure: number;
   responsiveness: number;
+  confidence: number;
 };
 
 /**
@@ -38,6 +40,7 @@ export type Scores = {
 export type ExchangeReview = {
   /** Index into the session transcript of the counsel turn being reviewed. */
   turnIndex: number;
+  elapsedMs?: number;
   /** What counsel actually said, as transcribed. */
   said: string;
   /** The judge's question counsel was answering, if any. */
@@ -74,10 +77,11 @@ export const SCORE_LABELS: Record<keyof Scores, string> = {
   useOfAuthority: "Use of authority",
   structure: "Structure",
   responsiveness: "Responsiveness",
+  confidence: "Confidence",
 };
 
 export function averageScore(s: Scores): number {
-  return Math.round(
-    (s.legalReasoning + s.useOfAuthority + s.structure + s.responsiveness) / 4
-  );
+  const values = (Object.keys(SCORE_LABELS) as (keyof Scores)[])
+    .map((key) => s[key]).filter((value) => Number.isFinite(value));
+  return values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : 0;
 }

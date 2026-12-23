@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { LAW_SECTORS } from "@/lib/sectors";
 import { PastSessions } from "@/components/dashboard/PastSessions";
+import { LocalProgress } from "@/components/dashboard/LocalProgress";
 import { SectorCard } from "@/components/dashboard/SectorCard";
 import { SiteDisclaimer } from "@/components/SiteDisclaimer";
 
@@ -31,6 +32,11 @@ export default async function Dashboard({
         <p className="mt-2 max-w-xl text-sm text-stone-400 sm:text-base">
           Choose an area of law and difficulty level, then step into the courtroom.
         </p>
+        <div className="mt-4 flex flex-wrap items-center gap-2 text-xs">
+          <span className="rounded-full border border-amber-700/60 bg-amber-950/30 px-2.5 py-1 text-amber-300">Uganda · available</span>
+          <span className="rounded-full border border-stone-700 px-2.5 py-1 text-stone-500">Kenya · authority collection pending</span>
+          <span className="rounded-full border border-stone-700 px-2.5 py-1 text-stone-500">Tanzania · authority collection pending</span>
+        </div>
 
         {/* Phones get the two ways in first — six sector cards are a lot of
             scrolling before you can start. Desktop keeps the reference order:
@@ -75,6 +81,7 @@ export default async function Dashboard({
           </div>
         </div>
 
+        <LocalProgress />
         <PastSessions />
         <SiteDisclaimer className="mt-12" />
       </div>

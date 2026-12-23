@@ -9,7 +9,9 @@ import { retrieve, formatContext } from "@/lib/rag/store";
 import type { Authority } from "@/lib/coach/types";
 import type { Speaker } from "@/lib/store";
 import { loadCitedCases, formatCitedCases, authoritiesNamedIn } from "@/lib/kb/cited";
-import { judgeSystemPrompt, type CourtPhase, type MootProblem, type SessionDifficulty } from "@/lib/llm/judge";
+import { judgeSystemPrompt, type CourtPhase, type MootProblem, type SessionDifficulty, type JudicialTemperament } from "@/lib/llm/judge";
+import { authorityWeight } from "@/lib/kb/precedent";
+import { removeUnsupportedAuthoritySentences } from "@/lib/kb/advocacy";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -58,6 +60,7 @@ function withRulingEnding(reply: string): string {
 type JudgeRequest = {
   sectorId: string;
   difficulty?: SessionDifficulty;
+  temperament?: JudicialTemperament;
   problem?: MootProblem;
   transcript: { speaker: Speaker; text: string }[];
   /** Session id — scopes retrieval to include this student's own uploads. */
@@ -109,13 +112,14 @@ export async function POST(req: NextRequest) {
         scope: body.scope ?? null,
       });
       context = formatContext(chunks);
-      authorities = chunks.map(({ id, source, ref, title, text, url, verified }) => ({
+      authorities = chunks.map(({ id, source, ref, title, text, url, court, verified }) => ({
         id,
         source,
         ref,
         title,
         text,
         url,
+        court,
         verified: verified !== false,
       }));
     } catch (err) {
@@ -236,7 +240,8 @@ export async function POST(req: NextRequest) {
   const messages: ChatMessage[] = [
     {
       role: "system",
-      content: judgeSystemPrompt(body.sectorId, body.problem, canHearOpposing, body.difficulty, body.phase, body.turnTo?.side) +
+      content: judgeSystemPrompt(body.sectorId, body.problem, canHearOpposing, body.difficulty, body.phase, body.turnTo?.side, body.temperament) +
+        `\n\nAUTHORITY STATUS IN THIS FORUM:\n${authorities.map((entry) => `- ${entry.ref}: ${authorityWeight(entry, body.problem)}`).join("\n")}\nOnly call a case binding where marked binding; do not upgrade an unclassified source.\n` +
         (sourceQuestionCues.length ? `\nSOURCE-JUDGMENT QUESTION CUES (private bench guidance):\n${sourceQuestionCues.map((question) => `- ${question}`).join("\n")}\nDuring substantive exchanges, draw on these disputed legal or evidentiary questions when they fit the fictional facts. Adapt the wording and procedural posture to this matter; ask only one focused question at a time and follow counsel's last answer. Spread the cues across the hearing rather than repeating one. Do not present these as verbatim questions from the real hearing, reveal the source judgment as inspiration, introduce facts absent from this moot, or force a cue that does not fit. Opening invitations and closing phases take priority over these cues.\n` : "") + context + citedContext,
     },
     ...transcriptMessages,
@@ -257,7 +262,7 @@ export async function POST(req: NextRequest) {
   // than the cut-and-thrust of the hearing.
   const ruling = body.phase === "closing-ruling";
   const llmOpts = {
-    temperature: ruling ? 0.3 : 0.8,
+    temperature: ruling ? 0.3 : 0.45,
     maxTokens: ruling ? 1200 : 200,
     requireComplete: ruling,
     signal: req.signal,
@@ -322,7 +327,10 @@ export async function POST(req: NextRequest) {
 
   try {
     const result = await chat(messages, llmOpts);
-    const reply = ruling ? withRulingEnding(withRulingOpening(result.content, bodyName)) : result.content.trim();
+    const grounded = removeUnsupportedAuthoritySentences(result.content, authorities.filter((entry) => entry.verified !== false));
+    const reply = ruling
+      ? withRulingEnding(withRulingOpening(grounded || `The court has considered the record. On the evidence supplied, the issue must be decided by applying the governing legal principle to the proved facts. The court gives the order warranted by that finding.`, bodyName))
+      : grounded || "Counsel, which fact in the record supports that proposition?";
     // The bench's own reasons name cases too — those are part of the bundle
     // the student is meant to argue from, not just the ones retrieval found.
     const namedCases = authoritiesNamedIn(

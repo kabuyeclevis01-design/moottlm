@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { useSession, type Speaker } from "@/lib/store";
 import { UploadPanel } from "@/components/courtroom/UploadPanel";
 import { opposingRole, proceedingFor, type MootProblem } from "@/lib/moot";
+import { authorityWeight } from "@/lib/kb/precedent";
 
 /**
  * A request can hang — a phone suspends a fetch when the page is backgrounded
@@ -185,6 +186,7 @@ export function MatterOverlay({ watching = false }: { watching?: boolean }) {
 
 function AuthoritiesCard({ className = "" }: { className?: string }) {
   const authorities = useSession((s) => s.authorities);
+  const problem = useSession((s) => s.problem);
   return (
     <div
       className={`flex min-h-0 flex-col rounded-lg border border-stone-800 bg-stone-900/60 p-3 ${className}`}
@@ -212,6 +214,7 @@ function AuthoritiesCard({ className = "" }: { className?: string }) {
               <span className="mr-1 text-stone-600 group-open:hidden">▸</span>
               <span className="mr-1 hidden text-stone-600 group-open:inline">▾</span>
               {a.ref}
+              <span className="ml-1.5 rounded-full border border-stone-700 px-1.5 py-px text-[9px] text-stone-400">{authorityWeight(a, problem ?? undefined)}</span>
               {a.cited && (
                 <span className="ml-1.5 rounded-full border border-sky-700/60 px-1.5 py-px text-[9px] text-sky-300">
                   cited

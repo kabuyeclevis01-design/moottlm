@@ -7,6 +7,7 @@ import { retrieve, type LegalChunk } from "@/lib/rag/store";
 import { chat, type ChatMessage, type ChatOptions } from "@/lib/llm/provider";
 import type { Authority } from "@/lib/coach/types";
 import type { CounselPhase } from "@/lib/llm/judge";
+import { detectCaseMentions } from "./case-mentions";
 
 export async function advocacyBundle(query: string, sectorId: string, scope: string | null, referenceId?: string): Promise<LegalChunk[]> {
   const curatedCases = sectorId === "tort"
@@ -69,6 +70,33 @@ The bench may test analogous disputes: ${questions.join(" ")}
 At your first relevant substantive opportunity, cite this real judgment by its supplied name and citation. Explain only the holding or legal reasoning actually supported by the authority bundle, then apply or distinguish it against a disputed fact in THIS moot and explain the consequence for your party. Use other verified cases or provisions from the bundle to strengthen or answer that reasoning. If this judgment does not govern the fictional facts, say precisely why and rely on a better supplied authority. Never claim that this moot has the same parties, evidence, procedural history or result as the real case. Do not call the case the source of the simulation.`;
 }
 
+export function unsupportedAuthorityMentions(draft: string, bundle: Authority[]): string[] {
+  const cases = detectCaseMentions(draft)
+    .filter((mention) => mention.name.includes(" v ") && !bundle.some((entry) =>
+      entry.source === "case" && entry.verified !== false &&
+      (nameKey(entry.title).includes(nameKey(mention.name)) || nameKey(mention.name).startsWith(nameKey(entry.title)))
+    )).map((mention) => mention.name);
+  const acts = [...draft.matchAll(/\b([A-Z][A-Za-z]+(?:\s+[A-Z][A-Za-z]+){0,4}\s+Act)\b/g)]
+    .map((match) => match[1])
+    .filter((name) => !bundle.some((entry) => entry.verified !== false && entry.source === "statute" &&
+      nameKey(`${entry.title} ${entry.ref}`).includes(nameKey(name))));
+  const sections = [...draft.matchAll(/\b(?:section|s\.)\s*(\d+[A-Za-z]?)\b/gi)]
+    .map((match) => match[0])
+    .filter((section) => !bundle.some((entry) => entry.verified !== false && entry.source === "statute" &&
+      new RegExp(`\\b(?:section|s\\.)\\s*${section.match(/\d+[A-Za-z]?/)?.[0]}\\b`, "i").test(`${entry.ref} ${entry.title}`)));
+  const citations = [...draft.matchAll(/\[\d{4}\]\s+UG(?:SC|CA|CC|HC|HCCD)\s+\d+/gi)]
+    .map((match) => match[0])
+    .filter((citation) => !bundle.some((entry) => entry.verified !== false &&
+      nameKey(entry.ref).includes(nameKey(citation))));
+  return [...new Set([...cases, ...acts, ...sections, ...citations])];
+}
+
+export function removeUnsupportedAuthoritySentences(draft: string, bundle: Authority[]): string {
+  return draft.split(/(?<=[.!?])\s+/).filter((sentence) =>
+    unsupportedAuthorityMentions(sentence, bundle).length === 0
+  ).join(" ").trim();
+}
+
 function casesCited(text: string, bundle: Authority[]): Authority[] {
   const normal = ` ${nameKey(text)} `;
   return bundle.filter((entry) => {
@@ -94,6 +122,22 @@ export async function submitWithAuthorities(
     }];
   }
   let result = await chat(messages, options);
+  // A fluent invented judgment is worse than a citation-free submission.
+  // Challenge the draft against the supplied names before it reaches TTS.
+  if (unsupportedAuthorityMentions(result.content, bundle).length && !options.signal?.aborted) {
+    const allowed = bundle.filter((entry) => entry.verified !== false).map((entry) => entry.ref).join("; ");
+    try {
+      result = await chat([...messages,
+        { role: "assistant", content: result.content },
+        { role: "user", content: `Your draft named an authority absent from the verified bundle. Rewrite with only these verified citations: ${allowed}. Remove unsupported judgments, legislation and section numbers. If none fits, argue the principle without a named citation. Keep the legal challenge and word limit.` },
+      ], { ...options, temperature: 0.1, timeoutMs: 8_000 });
+    } catch {
+      // The safe local filter below still runs if correction is unavailable.
+    }
+  }
+  if (unsupportedAuthorityMentions(result.content, bundle).length) {
+    result = { ...result, content: removeUnsupportedAuthoritySentences(result.content, bundle) || "The opponent has not established that proposition on the record. I ask the court to test the disputed element against the evidence supplied in the brief." };
+  }
   let cited = casesCited(result.content, bundle);
   const normalizedDraft = nameKey(result.content);
   const usesProvision = bundle.some((entry) =>
@@ -116,6 +160,11 @@ export async function submitWithAuthorities(
     } catch {
       // A failed revision must not discard a completed submission.
     }
+  }
+
+  if (unsupportedAuthorityMentions(result.content, bundle).length) {
+    result = { ...result, content: removeUnsupportedAuthoritySentences(result.content, bundle) || "The opponent has not established that proposition on the record. I ask the court to test the disputed element against the evidence supplied in the brief." };
+    cited = casesCited(result.content, bundle);
   }
 
   const acknowledge = invitedByBench && Math.random() < 0.7;

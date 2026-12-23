@@ -18,7 +18,7 @@ import { speakAloud, unlockAudio, abortAllSpeech } from "@/lib/voice/tts";
 import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
 import { opposingRole, proceedingFor, type MootProblem } from "@/lib/moot";
 
-import type { SessionDifficulty } from "@/lib/llm/judge";
+import type { JudicialTemperament, SessionDifficulty } from "@/lib/llm/judge";
 
 /**
  * Stream the bench's reply instead of waiting for the whole ruling.
@@ -26,7 +26,7 @@ import type { SessionDifficulty } from "@/lib/llm/judge";
  * Set to false to fall back to the buffered JSON path, which the route still
  * serves unchanged — a complete rollback without touching the server.
  */
-const STREAMING = true;
+const STREAMING = false;
 
 // Count preparation time toward the handover between speakers.
 const SUBMISSION_GAP_MS = 1400;
@@ -77,6 +77,7 @@ export function CourtroomSession({
     setMention,
   } = useSession();
 
+  const [interim, setInterim] = useState("");
   const interrupt = useCallback((interruptionText: string) => {
     if (!["judge-speaking", "counsel-speaking"].includes(useSession.getState().status)) return;
     abortRef.current = true;
@@ -86,15 +87,20 @@ export function CourtroomSession({
     setInterim(interruptionText);
     setStatus("listening", "The court is listening…");
   }, [setStatus]);
-  const [interim, setInterim] = useState("");
   const [typed, setTyped] = useState("");
   const [preferTyping, setPreferTyping] = useState(false);
   /** The ruling as it streams in, before it lands in the transcript. */
   const [streamingReply, setStreamingReply] = useState("");
   const [micAvailable, setMicAvailable] = useState(true);
   // Frost is the bench across both courtrooms; godfrey belongs to the clerk.
-  const [judgeVoice, setJudgeVoice] = useState("frost");
+  const [judgeVoice] = useState("frost");
   const [opposingVoice, setOpposingVoice] = useState("lintel");
+  const [opponentMode, setOpponentMode] = useState<"ai" | "human">("ai");
+  const [temperament, setTemperament] = useState<JudicialTemperament>("inquisitive");
+  const [humanTurn, setHumanTurn] = useState(false);
+  const [humanText, setHumanText] = useState("");
+  const [humanListening, setHumanListening] = useState(false);
+  const humanRecRef = useRef<ReturnType<typeof createRecognizer>>(null);
   const [pendingReply, setPendingReply] = useState<{ text?: string } | null>(null);
   const [openingAttempt, setOpeningAttempt] = useState<MootProblem | null>(null);
   const proceeding = proceedingFor(problem);
@@ -102,19 +108,19 @@ export function CourtroomSession({
   const canChooseVoice = Boolean(problem && otherRole !== "respondent");
   const needsOpposingOpening = Boolean(problem && problem.side === proceeding.roles[1] &&
     !transcript.length && openingAttempt !== problem);
-  const canAddress = Boolean(problem && !needsOpposingOpening && !pendingReply);
+  const canAddress = Boolean(problem && !needsOpposingOpening && !pendingReply && !humanTurn);
   /** Which room the phone is looking at; desktop renders all three at once. */
   const [mobileTab, setMobileTab] = useState<MobileSessionTab>("court");
   const [visitedBrief, setVisitedBrief] = useState(false);
   const sector = getSector(sectorId);
 
   useLayoutEffect(() => {
-    setPendingReply(null);
     startSession(sessionId, sectorId, difficulty);
   }, [sessionId, sectorId, difficulty, startSession]);
 
   useEffect(() => {
-    setMicAvailable(sttSupported());
+    const id = window.setTimeout(() => setMicAvailable(sttSupported()), 0);
+    return () => window.clearTimeout(id);
   }, []);
 
   useEffect(() => () => {
@@ -124,8 +130,9 @@ export function CourtroomSession({
   }, []);
 
   // Persist the session locally after every exchange.
-  const startedAtRef = useRef(Date.now());
+  const startedAtRef = useRef(0);
   useEffect(() => {
+    if (!startedAtRef.current) startedAtRef.current = Date.now();
     // Read post-reset state: at mount this effect can run with the previous
     // session's transcript still in the closure.
     const s = useSession.getState();
@@ -290,7 +297,7 @@ export function CourtroomSession({
     recRef.current = rec;
     if (!isSilent) setStatus("listening", "The court is listening…");
     try { rec.start(); } catch { }
-  }, [canAddress, setStatus, interrupt]);
+  }, [canAddress, setStatus, interrupt, setInterim]);
 
   const stopListening = useCallback((cancel: boolean | React.SyntheticEvent = false) => {
     const isCancel = cancel === true;
@@ -318,6 +325,11 @@ export function CourtroomSession({
    * Fetch opposing counsel's submission and put it on the record.
    */
   const fetchOpposing = useCallback(async (recordedText?: string) => {
+    if (opponentMode === "human") {
+      setHumanTurn(true);
+      setStatus("idle", `Counsel for the ${opposingRole(useSession.getState().problem)} has the floor`);
+      return;
+    }
     setOpposingPending(true);
     abortRef.current = false;
     const controller = new AbortController();
@@ -368,7 +380,34 @@ export function CourtroomSession({
         setStatus("idle", audioUnavailable ? "Counsel's submission is on the record; audio was unavailable." : undefined);
       }
     }
-  }, [sectorId, sessionId, difficulty, addEntry, addAuthorities, setOpposingPending, setStatus, opposingVoice]);
+  }, [sectorId, sessionId, difficulty, addEntry, addAuthorities, setOpposingPending, setStatus, opposingVoice, opponentMode]);
+
+  const submitHuman = () => {
+    const text = humanText.trim();
+    if (!humanTurn || !text) return;
+    addEntry({ speaker: "opposing", text, at: Date.now() });
+    setHumanText("");
+    setHumanTurn(false);
+    setStatus("idle", "Your turn");
+  };
+
+  const toggleHumanMic = () => {
+    if (humanListening) {
+      humanRecRef.current?.stop();
+      setHumanListening(false);
+      return;
+    }
+    const rec = createRecognizer({
+      onInterim: setHumanText,
+      onFinal: setHumanText,
+      onEnd: () => setHumanListening(false),
+      onError: () => setHumanListening(false),
+    });
+    if (!rec) return;
+    humanRecRef.current = rec;
+    setHumanListening(true);
+    try { rec.start(); } catch { setHumanListening(false); }
+  };
 
   const hearOpening = async () => {
     if (!problem || !needsOpposingOpening || busyRef.current) return;
@@ -425,6 +464,7 @@ export function CourtroomSession({
           body: JSON.stringify({
             sectorId,
             difficulty,
+            temperament,
             scope: sessionId,
             citedCases: useSession.getState().citedCases,
             problem: useSession.getState().problem ?? undefined,
@@ -514,9 +554,9 @@ export function CourtroomSession({
         busyRef.current = false;
       }
     },
-    [canAddress, sectorId, sessionId, difficulty, addEntry, setStatus, addAuthorities, setLatency, setMention, fetchOpposing, judgeVoice]
+    [canAddress, sectorId, sessionId, difficulty, temperament, addEntry, setStatus, addAuthorities, setLatency, setMention, fetchOpposing, judgeVoice, setInterim]
   );
-  handleUtteranceRef.current = handleUtterance;
+  useEffect(() => { handleUtteranceRef.current = handleUtterance; }, [handleUtterance]);
 
 
 
@@ -587,6 +627,12 @@ export function CourtroomSession({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+          <select value={temperament} onChange={(event) => setTemperament(event.target.value as JudicialTemperament)} aria-label="Judicial temperament" className="max-w-24 rounded-md border border-stone-700 bg-stone-900 px-1 py-1 text-xs text-stone-300 sm:max-w-none">
+            <option value="inquisitive">Inquisitive judge</option><option value="strict">Strict judge</option><option value="technical">Technical judge</option>
+          </select>
+          <select value={opponentMode} onChange={(event) => setOpponentMode(event.target.value as "ai" | "human")} disabled={transcript.length > 0 || humanTurn} aria-label="Opposing counsel mode" className="max-w-24 rounded-md border border-stone-700 bg-stone-900 px-1 py-1 text-xs text-stone-300 disabled:opacity-50 sm:max-w-none">
+            <option value="ai">AI opponent</option><option value="human">Human opponent</option>
+          </select>
           {canChooseVoice && (
             <select
               value={opposingVoice}
@@ -670,7 +716,16 @@ export function CourtroomSession({
                 Open for the {problem.side} with “{proceeding.address}…”
               </p>
             )}
-            {pendingReply ? (
+            {humanTurn ? (
+              <div className="w-full max-w-xl rounded-lg border border-amber-800/50 bg-stone-950/95 p-3">
+                <p className="mb-2 text-sm text-amber-300">Counsel for the {otherRole}: make your submission</p>
+                <textarea value={humanText} onChange={(event) => setHumanText(event.target.value)} rows={3} className="w-full rounded-md border border-stone-700 bg-stone-900 p-2 text-sm text-stone-100" placeholder="The other advocate's argument goes on the record here" />
+                <div className="mt-2 flex gap-2">
+                  {micAvailable && <button type="button" onClick={toggleHumanMic} className="rounded-md border border-stone-600 px-3 py-2 text-xs">{humanListening ? "Stop dictation" : "Dictate"}</button>}
+                  <button type="button" onClick={submitHuman} disabled={!humanText.trim() || humanListening} className="rounded-md bg-amber-500 px-3 py-2 text-xs font-medium text-stone-950 disabled:opacity-40">Submit and hand back</button>
+                </div>
+              </div>
+            ) : pendingReply ? (
               <div className="flex max-w-xl flex-col items-center gap-2 rounded-lg bg-stone-950/90 p-3 text-sm text-stone-200">
                 <p className="max-h-32 overflow-y-auto">{pendingReply.text || `Counsel for the ${otherRole} is still due to speak.`}</p>
                 <button disabled={busy} className="rounded-full bg-amber-500 px-4 py-2 text-stone-950" onClick={async () => {
