@@ -2,6 +2,7 @@ import { hearingBody, opposingRole, proceedingFor, type PartyRole } from "@/lib/
 import { advocacyBundle, removeUnsupportedAuthoritySentences } from "@/lib/kb/advocacy";
 import { mootReferenceCase } from "@/lib/kb/curated";
 import { sourceQuestions } from "@/lib/kb/source-questions";
+import { benchAuthorityCue } from "@/lib/kb/bench-cue";
 import { NextRequest, NextResponse } from "next/server";
 import { chat, type ChatMessage } from "@/lib/llm/provider";
 import { chatStream } from "@/lib/llm/stream";
@@ -226,12 +227,20 @@ export async function POST(req: NextRequest) {
     transcriptMessages[transcriptMessages.length - 1] = { ...last, content: last.content + finalReminder };
   }
 
+  const lastSubmission = [...body.transcript].reverse().find((turn) =>
+    turn.speaker === "counsel" || turn.speaker === "opposing")?.text ?? "";
+  const substantiveExchange = lastSubmission && !body.phase && !body.turnTo?.opening;
+  const benchCue = substantiveExchange
+    ? benchAuthorityCue(authorities, lastSubmission,
+      body.transcript.filter((turn) => turn.speaker === "judge").slice(-8).map((turn) => turn.text))
+    : "";
+
   const messages: ChatMessage[] = [
     {
       role: "system",
       content: judgeSystemPrompt(body.sectorId, body.problem, canHearOpposing, body.difficulty, body.phase, body.turnTo?.side, body.temperament) +
         `\n\nAUTHORITY STATUS IN THIS FORUM:\n${authorities.map((entry) => `- ${entry.ref}: ${authorityWeight(entry, body.problem)}`).join("\n")}\nOnly call a case binding where marked binding; do not upgrade an unclassified source.\n` +
-        (sourceQuestionCues.length ? `\nSOURCE-JUDGMENT QUESTION CUES (private bench guidance):\n${sourceQuestionCues.map((question) => `- ${question}`).join("\n")}\nDuring substantive exchanges, draw on these disputed legal or evidentiary questions when they fit the fictional facts. Adapt the wording and procedural posture to this matter; ask only one focused question at a time and follow counsel's last answer. Spread the cues across the hearing rather than repeating one. Do not present these as verbatim questions from the real hearing, reveal the source judgment as inspiration, introduce facts absent from this moot, or force a cue that does not fit. Opening invitations and closing phases take priority over these cues.\n` : "") + context + citedContext,
+        (sourceQuestionCues.length ? `\nSOURCE-JUDGMENT QUESTION CUES (private bench guidance):\n${sourceQuestionCues.map((question) => `- ${question}`).join("\n")}\nDuring substantive exchanges, draw on these disputed legal or evidentiary questions when they fit the fictional facts. Adapt the wording and procedural posture to this matter; ask only one focused question at a time and follow counsel's last answer. Spread the cues across the hearing rather than repeating one. Do not present these as verbatim questions from the real hearing, reveal the source judgment as inspiration, introduce facts absent from this moot, or force a cue that does not fit. Opening invitations and closing phases take priority over these cues.\n` : "") + context + citedContext + (benchCue ? `\n\n${benchCue}` : ""),
     },
     ...transcriptMessages,
     {
@@ -241,7 +250,9 @@ export async function POST(req: NextRequest) {
         : body.phase === "closing-invite-first" || body.phase === "closing-invite-second"
           ? `Invite the next advocate to make their closing submission for the ${bodyName}.`
           : transcriptMessages.length
-            ? "Respond to the last submission and address the next advocate in the scheduled order."
+            ? benchCue
+              ? "Identify the legal premise at stake in the last submission, put a verified authority to counsel, and ask one fact-specific question in the scheduled order."
+              : "Respond to the last submission with one precise legal or evidentiary question in the scheduled order."
             : `Open the ${bodyName}'s consideration of the matter and invite the first advocate to speak.`,
     },
   ];

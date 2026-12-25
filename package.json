@@ -6,6 +6,8 @@
     "dev": "next dev --webpack",
     "prebuild": "node scripts/cloudflare-worker-name.mjs",
     "build": "next build --webpack",
+    "build:cloudflare": "node scripts/build-cloudflare.mjs",
+    "deploy:cloudflare": "wrangler deploy --config wrangler.jsonc",
     "start": "next start",
     "lint": "eslint",
     "kb:migrate": "tsx scripts/migrate-corpus-to-sqlite.ts",
@@ -23,7 +25,7 @@
     "better-sqlite3": "^11.10.0",
     "cheerio": "^1.2.0",
     "kokoro-js": "^1.2.1",
-    "next": "16.2.10",
+    "next": "^16.4.5",
     "react": "19.2.4",
     "react-dom": "19.2.4",
     "sqlite-vec": "^0.1.9",
@@ -33,15 +35,17 @@
     "zustand": "^5.0.14"
   },
   "devDependencies": {
+    "@opennextjs/cloudflare": "^1.21.0",
     "@tailwindcss/postcss": "^4",
     "@types/better-sqlite3": "^9.6.0",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "eslint": "^9",
-    "eslint-config-next": "16.2.10",
+    "eslint-config-next": "^16.4.5",
     "tailwindcss": "^4",
-    "tsx": "^4.23.0"
+    "tsx": "^4.23.0",
+    "wrangler": "^4.173.1"
   },
   "overrides": {
     "@huggingface/transformers": "3.5.1",

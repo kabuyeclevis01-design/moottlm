@@ -1,0 +1,18 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "mootttlm",
+  "main": ".open-next/worker.js",
+  "compatibility_date": "2026-12-13",
+  "compatibility_flags": ["nodejs_compat", "global_fetch_strictly_public"],
+  "build": { "command": "npm run build:cloudflare" },
+  "assets": {
+    "directory": ".open-next/assets",
+    "binding": "ASSETS"
+  },
+  "services": [
+    { "binding": "WORKER_SELF_REFERENCE", "service": "mootttlm" }
+  ],
+  "vars": { "LLM_PROVIDER": "gemini", "KB_BACKEND": "curated" },
+  "ai": { "binding": "AI" },
+  "images": { "binding": "IMAGES" }
+}

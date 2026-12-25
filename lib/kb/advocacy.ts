@@ -19,7 +19,7 @@ export async function advocacyBundle(query: string, sectorId: string, scope: str
 
   let cases: LegalChunk[] = [];
   let general: LegalChunk[] = [];
-  if (query) {
+  if (query && process.env.KB_BACKEND !== "curated") {
     try {
       const [vector] = await embed([query]);
       const options = { sectorId, scope, includeUnverified: false, queryVector: new Float32Array(vector) };
