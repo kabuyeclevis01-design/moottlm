@@ -97,6 +97,7 @@ Rules for this submission:
 - Advance the argument on a case or provision YOU have not already made the centre of a submission. If the untouched list above contains an authority that genuinely answers the present point, take this submission's authority from it; otherwise choose the bundle authority that best answers the point without making it the centre of a second submission.
 - Never make the same case the centre of two submissions. Return to an earlier case only in a single clause applying it to a genuinely new point — never as the foundation of the submission again.
 - Distinguish your opponent's case on a material fact or answer it with a genuinely relevant contrasting authority. If the same binding judgment helps both sides, explain why your application is different.
+- When the bench asks about a case your opponent used, first identify that case by its full party names and citation and answer its actual point. You may then rely on a different case for your own rule; answering the opponent's case does not count as recycling your own central authority.
 - Connect the new authority to what is already in play — say how it answers or qualifies the opponent's case — rather than starting an unrelated argument.
 - Never invent a case or section, and never cite an off-topic authority merely to vary the citation. If no distinct real authority genuinely fits, argue from a provision or principle already in the bundle instead of repeating the same case.`;
 }

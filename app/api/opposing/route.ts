@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { ChatMessage } from "@/lib/llm/provider";
 import { opposingSystemPrompt, type MootProblem, type SessionDifficulty } from "@/lib/llm/judge";
 import { formatContext } from "@/lib/rag/store";
-import { advocacyBundle, CASE_SUBMISSION_RULE, sourceCaseAdvocacyRule, submitWithAuthorities } from "@/lib/kb/advocacy";
+import { advocacyBundle, CASE_SUBMISSION_RULE, sourceCaseAdvocacyRule, submitWithAuthorities, verifiedCaseMentioned } from "@/lib/kb/advocacy";
 import { authorityLedger } from "@/lib/kb/authority-ledger";
 import { authorityWeight } from "@/lib/kb/precedent";
 import type { Speaker } from "@/lib/store";
@@ -49,6 +49,7 @@ export async function POST(req: NextRequest) {
   const scope = body.scope ?? null;
   const opening = !body.transcript.some((turn) => turn.speaker === "opposing");
   const authorities = await advocacyBundle(query, body.sectorId, scope, body.problem?.reference?.id);
+  const opponentCase = lastCounsel ? verifiedCaseMentioned(lastCounsel.text, authorities) : undefined;
   const context = formatContext(authorities);
   const weightGuide = `\n\nSTATUS OF SUPPLIED AUTHORITIES IN THIS FORUM:\n${authorities.map((entry) => `- ${entry.ref}: ${authorityWeight(entry, body.problem)}`).join("\n")}\nOnly call an authority binding where marked binding. A governing provision is legislation, not precedent. Unclassified means the court level needs verification.\n`;
 
@@ -63,7 +64,7 @@ export async function POST(req: NextRequest) {
     })
     .join("\n");
   const exchangeCue = lastCounsel && !opening
-    ? `\n\nCOUNSEL'S LIVE POINT: ${lastCounsel.text.slice(0, 900)}\nIn your next submission, identify one concrete proposition counsel has just advanced and answer it through the bench. Say what you accept or contest, then apply a verified case or provision to the disputed fact. Do not offer a standalone speech or a generic statement of disagreement.`
+    ? `\n\nCOUNSEL'S LIVE POINT: ${lastCounsel.text.slice(0, 900)}\nIn your next submission, identify one concrete proposition counsel has just advanced and answer it through the bench.${opponentCase ? ` Counsel relies on ${opponentCase.ref}. Address that case by its full name and citation before advancing your own authority. Use only its verified holding.` : " If you address counsel's case, give its full party names and verified citation together, even though it was named earlier."} Say what you accept or contest, then apply a verified case or provision to the disputed fact. Do not offer a standalone speech or a generic statement of disagreement.`
     : "";
 
   const ledger = authorityLedger({

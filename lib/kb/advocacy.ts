@@ -42,14 +42,16 @@ export async function advocacyBundle(query: string, sectorId: string, scope: str
     return true;
   });
   const reference = mootReferenceCase(referenceId);
+  const queryNames = nameKey(query);
+  const namedCases = curatedCases.filter((entry) => queryNames.includes(nameKey(entry.title)));
   const caseBundle = distinct([
     ...(reference ? [reference] : []),
+    ...namedCases,
     ...curatedCases.slice(0, sectorId === "tort" ? 4 : 2),
     ...cases,
     ...curatedCases,
     ...general.filter((entry) => entry.source === "case"),
   ]).slice(0, 6);
-  const queryNames = nameKey(query);
   const retrievedProvisions = general.filter((entry) => entry.source !== "case" &&
     (sectorId !== "tort" || queryNames.includes(nameKey(entry.title))));
   const provisions = distinct([...curatedStatutes, ...retrievedProvisions]).slice(0, 4);
@@ -57,7 +59,7 @@ export async function advocacyBundle(query: string, sectorId: string, scope: str
 }
 
 export const CASE_SUBMISSION_RULE = [
-  "Lead a substantive argument with an on-point verified judgment from the supplied bundle. Give its case name and neutral or report citation on first use, explain the rule or holding, then apply it to a specific fact.",
+  "Lead a substantive argument with an on-point verified judgment from the supplied bundle. In each new spoken submission, give the case's full party names and neutral or report citation together on first use, even when opposing counsel named it earlier. A surname, report number or case number alone is incomplete. Explain the rule or holding, then apply it to a specific fact.",
   "At the first substantive opportunity on a statutory issue, pair one governing provision from the bundle with an on-point case. Name the Act and its supplied section, explain what it requires, and show how the judgment helps decide a disputed fact. Return to that provision only if a new question calls for it. On a common-law issue, rely on the judgments that answer it.",
   "Prefer Ugandan appellate authority, then relevant local cases. Identify foreign judgments as persuasive. Cite only authorities that genuinely support the point and copy their names, report references and section numbers from the bundle.",
   "If the bundle has no relevant judgment, use a supplied provision or a legal principle. Never supply a guessed case, holding, or section number.",
@@ -91,7 +93,74 @@ export function unsupportedAuthorityMentions(draft: string, bundle: Authority[])
     .map((match) => match[0])
     .filter((citation) => !bundle.some((entry) => entry.verified !== false &&
       nameKey(entry.ref).includes(nameKey(citation))));
-  return [...new Set([...cases, ...acts, ...sections, ...citations])];
+  const dockets = [...draft.matchAll(/\b(?:UG[A-Z]{2,6}|HCCS|HCCA)\s+(?:No\.?\s*)?\d+\s+of\s+\d{4}\b/gi)]
+    .map((match) => match[0])
+    .filter((citation) => !bundle.some((entry) => entry.source === "case" && entry.verified !== false &&
+      nameKey(entry.ref).includes(nameKey(citation))));
+  return [...new Set([...cases, ...acts, ...sections, ...citations, ...dockets])];
+}
+
+function escapePattern(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function caseCitation(entry: Authority): string | null {
+  if (!entry.title || !entry.ref.toLowerCase().startsWith(entry.title.toLowerCase())) return null;
+  return entry.ref.slice(entry.title.length).replace(/^[\s,;:()]+/, "").trim() || null;
+}
+
+export function verifiedCaseMentioned(text: string, bundle: Authority[]): Authority | undefined {
+  const spoken = nameKey(text);
+  const cases = bundle.filter((entry) => entry.source === "case" && entry.verified !== false);
+  const named = cases.find((entry) => entry.title && spoken.includes(nameKey(entry.title)));
+  if (named) return named;
+  const byReport = cases.filter((entry) => {
+    const citation = caseCitation(entry);
+    return citation && spoken.includes(nameKey(citation));
+  });
+  return byReport.length === 1 ? byReport[0] : undefined;
+}
+
+function citationPattern(citation: string): RegExp {
+  const tokens = nameKey(citation).split(" ").filter(Boolean).map(escapePattern);
+  const bracketedYear = /^\[\d{4}\]/.test(citation);
+  const first = bracketedYear ? `\\[?${tokens[0]}\\]?` : `\\b${tokens[0]}`;
+  return new RegExp(`${first}${tokens.slice(1).map((token) => `[\\s.,:;()\\[\\]-]*${token}`).join("")}\\b`, "gi");
+}
+
+/** Expand a case reference only when the verified bundle identifies one case. */
+export function completeCaseReferences(draft: string, bundle: Authority[]): string {
+  const cases = bundle.filter((entry) => entry.source === "case" && entry.verified !== false && caseCitation(entry));
+  let text = draft;
+  for (const entry of cases) {
+    const citation = caseCitation(entry)!;
+    if (cases.filter((other) => nameKey(caseCitation(other) ?? "") === nameKey(citation)).length !== 1) continue;
+    text = text.replace(citationPattern(citation), (match, offset: number, source: string) => {
+      const before = source.slice(Math.max(0, offset - 180), offset);
+      return ` ${nameKey(before)} `.includes(` ${nameKey(entry.title)} `) ? match : `${entry.title}, ${citation}`;
+    });
+    const titleTokens = entry.title.split(/\s+/).map((token) =>
+      /^(?:v|vs|versus)\.?$/i.test(token) ? "(?:v\\.?|vs\\.?|versus)" : escapePattern(token));
+    const titlePattern = new RegExp(`\\b${titleTokens.join("\\s+")}\\b`, "gi");
+    let first = true;
+    text = text.replace(titlePattern, (match, offset: number, source: string) => {
+      if (!first) return match;
+      first = false;
+      const after = source.slice(offset + match.length, offset + match.length + 100);
+      return citationPattern(citation).test(after) ? match : `${match}, ${citation}`;
+    });
+    const surname = entry.title.match(/^[A-Z][A-Za-z'’-]{3,}/)?.[0];
+    if (!surname || /^(?:Uganda|Attorney|Republic|Government)$/i.test(surname) ||
+        cases.filter((other) => other.title.startsWith(surname + " ")).length !== 1) continue;
+    const shortCase = new RegExp(`\\b((?:in|under|following|per|distinguishing|citing|cited|relying on)\\s+(?:the\\s+)?)(${escapePattern(surname)})\\b`, "gi");
+    text = text.replace(shortCase, (match, lead: string, name: string, offset: number, source: string) => {
+      const after = source.slice(offset + match.length, offset + match.length + 100);
+      if (/^\s+(?:v|vs|versus)\b/i.test(after) || citationPattern(citation).test(after) ||
+          nameKey(after).includes(nameKey(entry.title))) return match;
+      return `${lead}${entry.title}, ${citation}`;
+    });
+  }
+  return text;
 }
 
 function sectionNumbers(entry: Authority): string[] {
@@ -137,6 +206,7 @@ export async function submitWithAuthorities(
     }];
   }
   let result = await chat(messages, options);
+  result = { ...result, content: completeCaseReferences(result.content, bundle) };
   // A fluent invented judgment is worse than a citation-free submission.
   // Challenge the draft against the supplied names before it reaches TTS.
   if (unsupportedAuthorityMentions(result.content, bundle).length && !options.signal?.aborted) {
@@ -146,6 +216,7 @@ export async function submitWithAuthorities(
         { role: "assistant", content: result.content },
         { role: "user", content: `Your draft named an authority absent from the verified bundle. Rewrite with only these verified citations: ${allowed}. Remove unsupported judgments, legislation and section numbers. If none fits, argue the principle without a named citation. Preserve your specific answer to opposing counsel and keep the word limit.` },
       ], { ...options, temperature: 0.1, timeoutMs: 8_000 });
+      result = { ...result, content: completeCaseReferences(result.content, bundle) };
     } catch {
       // The safe local filter below still runs if correction is unavailable.
     }
@@ -166,10 +237,11 @@ export async function submitWithAuthorities(
         { role: "assistant", content: result.content },
         { role: "user", content: `Revise that submission within the same word limit. Use ${target === 2 ? "a distinct judgment for each live issue" : "an on-point judgment"} if the bundle supports it. Give the exact case name and citation, explain the rule, and apply it to these facts.${needsProvision ? ` Also cite and apply one governing section, naming its Act, from these verified provisions only: ${statutoryOptions.map((entry) => `${entry.ref} — ${entry.text}`).join("; ")}. Choose a section only if it governs a live issue.` : " Retain any applicable statutory rule and its application."} Preserve any specific answer to opposing counsel. Keep the sound argument if no additional authority genuinely fits.` },
       ], { ...options, temperature: 0.3, timeoutMs: 8_000 });
-      const revisedCitations = casesCited(revision.content, bundle);
-      const addsProvision = !usesProvision && citesProvision(revision.content, bundle);
+      const completeRevision = completeCaseReferences(revision.content, bundle);
+      const revisedCitations = casesCited(completeRevision, bundle);
+      const addsProvision = !usesProvision && citesProvision(completeRevision, bundle);
       if (revisedCitations.length >= Math.min(cited.length, 1) && (revisedCitations.length > cited.length || addsProvision)) {
-        result = revision;
+        result = { ...revision, content: completeRevision };
         cited = revisedCitations;
       }
     } catch {
@@ -182,8 +254,15 @@ export async function submitWithAuthorities(
     cited = casesCited(result.content, bundle);
   }
 
+  // Recheck the final draft: a revision or safe filter may have changed which
+  // case names remain after the first completion pass.
+  const completed = completeCaseReferences(result.content, bundle);
+  const finalContent = (unsupportedAuthorityMentions(completed, bundle).length
+    ? removeUnsupportedAuthoritySentences(completed, bundle)
+    : completed) || "The opponent has not established that proposition on the record. I ask the court to test the disputed element against the evidence supplied in the brief.";
+  cited = casesCited(finalContent, bundle);
   const acknowledge = invitedByBench && Math.random() < 0.7;
-  const text = result.content.trim().replace(/^(?:much obliged,?\s+my lord\b[\s.,:;!—–-]*)+/i, "");
+  const text = finalContent.trim().replace(/^(?:much obliged,?\s+my lord\b[\s.,:;!—–-]*)+/i, "");
   // Models sometimes echo the opening from the transcript despite the turn instruction.
   const argument = phase === "opening" && !acknowledge ? text : text.replace(
     /^(?:may it please\s+(?:(?:this|the)\s+(?:honou?rable\s+)?(?:court|tribunal)|your\s+(?:worships?|lordships?|ladyships?))\b[\s.,:;!—–-]*)+/i,

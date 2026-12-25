@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { createCitationNormalizer, normalizeCitations, normalizeSpokenNumerals } from "../lib/llm/text";
 import { matchingProvisions } from "../lib/kb/provisions";
 import { TORT_AUTHORITIES } from "../lib/kb/curated";
-import { unsupportedAuthorityMentions } from "../lib/kb/advocacy";
+import { completeCaseReferences, unsupportedAuthorityMentions, verifiedCaseMentioned } from "../lib/kb/advocacy";
 import { shortenPauses } from "../lib/voice/pauses";
 import { speechSegments } from "../lib/voice/tts";
 import { POST } from "../app/api/tts/route";
@@ -106,6 +106,17 @@ async function test() {
   assert.deepEqual(unsupportedAuthorityMentions("Section 6 of the Law Reform (Miscellaneous Provisions) Act applies.", statutes), []);
   assert.deepEqual(unsupportedAuthorityMentions("Section 13 of the Occupational Safety and Health Act applies.", statutes), []);
   assert.deepEqual(unsupportedAuthorityMentions("Section 999 of the Occupational Safety and Health Act applies.", statutes), ["Section 999"]);
+  const reportedCase = [{ id: "case-mumbere", source: "case" as const, title: "Mumbere Godwin v Uganda", ref: "Mumbere Godwin v Uganda, [2026] UGHC 166", text: "", verified: true }];
+  assert.equal(completeCaseReferences("My Lord, [2026] UGHC 166 answers that point.", reportedCase), "My Lord, Mumbere Godwin v Uganda, [2026] UGHC 166 answers that point.");
+  assert.equal(completeCaseReferences("Mumbere Godwin vs Uganda answers that point.", reportedCase), "Mumbere Godwin vs Uganda, [2026] UGHC 166 answers that point.");
+  assert.equal(completeCaseReferences("Mumbere Godwin v Uganda, [2026] UGHC 166 answers that point.", reportedCase), "Mumbere Godwin v Uganda, [2026] UGHC 166 answers that point.");
+  assert.equal(verifiedCaseMentioned("Opposing counsel invokes Mumbere Godwin vs Uganda, [2026] UGHC 166.", reportedCase)?.ref, reportedCase[0].ref);
+  const workplaceCase = [{ id: "wangala", source: "case" as const, title: "Wangala v Steel and Tube Industries Limited", ref: "Wangala v Steel and Tube Industries Limited, [2024] UGHCCD 50", text: "", verified: true }];
+  assert.equal(completeCaseReferences("The employer in Wangala was liable for unsafe machinery.", workplaceCase), "The employer in Wangala v Steel and Tube Industries Limited, [2024] UGHCCD 50 was liable for unsafe machinery.");
+  assert.equal(completeCaseReferences("Wangala was injured at work.", workplaceCase), "Wangala was injured at work.");
+  const docketCase = [{ id: "example", source: "case" as const, title: "Mumbere Godwin v Uganda", ref: "Mumbere Godwin v Uganda, UGHCC No. 3 of 2006", text: "", verified: true }];
+  assert.equal(completeCaseReferences("My Lord, UGHCC No 3 of 2006 is distinguishable.", docketCase), "My Lord, Mumbere Godwin v Uganda, UGHCC No. 3 of 2006 is distinguishable.");
+  assert.deepEqual(unsupportedAuthorityMentions("My Lord, UGHCC No 3 of 2006 is distinguishable.", reportedCase), ["UGHCC No 3 of 2006"]);
   console.log("Hearing language checks passed.");
 }
 void test();

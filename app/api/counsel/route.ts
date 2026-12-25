@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import type { ChatMessage } from "@/lib/llm/provider";
 import { counselSystemPrompt, type CounselPhase, type MootProblem, type SessionDifficulty } from "@/lib/llm/judge";
 import { formatContext } from "@/lib/rag/store";
-import { advocacyBundle, CASE_SUBMISSION_RULE, sourceCaseAdvocacyRule, submitWithAuthorities } from "@/lib/kb/advocacy";
+import { advocacyBundle, CASE_SUBMISSION_RULE, sourceCaseAdvocacyRule, submitWithAuthorities, verifiedCaseMentioned } from "@/lib/kb/advocacy";
 import { authorityLedger } from "@/lib/kb/authority-ledger";
 import { authorityWeight } from "@/lib/kb/precedent";
 import type { Speaker } from "@/lib/store";
@@ -69,6 +69,7 @@ export async function POST(req: NextRequest) {
 
   const scope = body.scope ?? null;
   const authorities = await advocacyBundle(query, body.sectorId, scope, body.problem?.reference?.id);
+  const opponentCase = lastOpponent ? verifiedCaseMentioned(lastOpponent.text, authorities) : undefined;
   const context = formatContext(authorities);
   const weightGuide = `\n\nAUTHORITY STATUS IN THIS FORUM:\n${authorities.map((entry) => `- ${entry.ref}: ${authorityWeight(entry, body.problem)}`).join("\n")}\nOnly call a case binding where marked binding.\n`;
 
@@ -103,7 +104,7 @@ export async function POST(req: NextRequest) {
         ? "\n\n(This is your CLOSING submission: state the disposition and relief available in this proceeding. Two sentences at most. Do not argue new points.)"
         : "\n\n(It is your turn to speak. Make your submission in two to four sentences, about eighty-five words at most — answer, authority, application, stated once. Ground it in an authority you have not already made the centre of a submission.)";
   const exchangeCue = replyToOpponent
-    ? `\n\nOPPOSING COUNSEL'S LIVE POINT: ${lastOpponent.text.slice(0, 900)}\nAddress the bench. Begin by identifying one concrete claim opposing counsel just made, then answer it: accept its limited force, dispute its premise, or distinguish its authority on a material fact. Connect that answer to your own verified case or provision and the order you seek. Do not use a generic phrase such as "my learned friend is wrong" without naming the point.`
+    ? `\n\nOPPOSING COUNSEL'S LIVE POINT: ${lastOpponent.text.slice(0, 900)}\nAddress the bench. Begin by identifying one concrete claim opposing counsel just made, then answer it: accept its limited force, dispute its premise, or distinguish its authority on a material fact.${opponentCase ? ` The case to answer is ${opponentCase.ref}. Address that case by its full name and citation before relying on another authority. Use only the holding described in the verified bundle.` : " If you answer a case counsel cited, give its full party names and verified citation together; do not say only its report or case number."} Connect that answer to your own verified case or provision and the order you seek. Do not use a generic phrase such as "my learned friend is wrong" without naming the point.`
     : "";
 
   const messages: ChatMessage[] = [
