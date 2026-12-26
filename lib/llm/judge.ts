@@ -7,12 +7,8 @@ export type SessionDifficulty = "easy" | "moderate" | "supreme";
 export type JudicialTemperament = "strict" | "inquisitive" | "technical";
 
 /**
- * Emitted by the judge when it wishes to hear the other side.
- *
- * A sentinel rather than structured output because the judge's reply is
- * streamed as plain text straight into TTS — there is no JSON envelope to put
- * a flag in. The client strips this before the text reaches the speaker or
- * the record, so counsel never hears it.
+ * Legacy marker stripped from older model output before it reaches speech or
+ * the record. New handovers are returned as structured response data.
  */
 export const HEAR_OPPOSING = "[[HEAR:OPPOSING]]";
 
@@ -107,9 +103,7 @@ ${
     : canHearOpposing
     ? `
 Both sides are before you. Counsel for the ${opposingRole(problem)} is also in court, and you may turn to them on this intervention.
-- When you want to hear the other side — because counsel has made a point that deserves an answer, because you want to test a proposition against opposing argument, or because counsel has run their course on an issue — say so in your own words ("Let me hear from counsel for the ${opposingRole(problem)}.") and then append the exact marker ${HEAR_OPPOSING} at the very end of your reply.
-- Put the marker last, after your spoken words, and nowhere else. Never explain it, never speak it.
-- Only use it when you are genuinely done pressing counsel. If you are asking counsel a question, you are not handing over — do not use the marker in the same reply as a question to counsel.
+- When you turn to the other side, invite counsel for the ${opposingRole(problem)} aloud, then stop so they can answer. Do not include control labels or markers in your spoken words.
 - After the other side has submitted, put THEIR argument to counsel and make counsel answer it.`
     : `
 Counsel for the ${opposingRole(problem)} is also in court, but you are NOT turning to them on this intervention — press counsel yourself. Do not say you will hear from the other side.`

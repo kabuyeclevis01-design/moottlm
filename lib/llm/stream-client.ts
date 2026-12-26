@@ -8,7 +8,7 @@ export type JudgeStreamEvent =
   | { type: "authorities"; authorities: Authority[] }
   | { type: "meta"; provider: string }
   | { type: "delta"; text: string }
-  | { type: "done"; reply: string; latencyMs: number }
+  | { type: "done"; reply: string; handover?: boolean; latencyMs: number }
   | { type: "error"; message: string };
 
 export async function* readJudgeStream(

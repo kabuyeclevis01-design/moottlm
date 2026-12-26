@@ -10,16 +10,12 @@ import { formatContext } from "@/lib/rag/store";
 import type { Authority } from "@/lib/coach/types";
 import type { Speaker } from "@/lib/store";
 import { loadCitedCases, formatCitedCases, authoritiesNamedIn } from "@/lib/kb/cited";
-import { judgeSystemPrompt, type CourtPhase, type MootProblem, type SessionDifficulty, type JudicialTemperament } from "@/lib/llm/judge";
+import { HEAR_OPPOSING, judgeSystemPrompt, type CourtPhase, type MootProblem, type SessionDifficulty, type JudicialTemperament } from "@/lib/llm/judge";
+import { ensureJudgeInvitation, judgeHandoverPlan } from "@/lib/llm/handover";
 import { authorityWeight } from "@/lib/kb/precedent";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
-
-/** Counsel submissions required before the bench may turn to the other side. */
-const OPPOSING_MIN_TURNS = 2;
-/** Counsel submissions that must pass between one handover and the next. */
-const OPPOSING_COOLDOWN_TURNS = 3;
 
 /**
  * The final ruling is required to open on a fixed formula. The prompt asks
@@ -164,27 +160,10 @@ export async function POST(req: NextRequest) {
   const { roles: [first, second] } = proceedingFor(body.problem);
   const bodyName = hearingBody(body.problem);
 
-  // Whether the bench may turn to the other side, derived from the record
-  // rather than trusted to the model: counsel must have had a real run at the
-  // issue first, and the other side must not have just spoken.
-  const counselTurns = body.transcript.filter((t) => t.speaker === "counsel").length;
-  const sinceOpposing = body.transcript
-    .slice(body.transcript.findLastIndex((t) => t.speaker === "opposing") + 1)
-    .filter((t) => t.speaker === "counsel").length;
-  const hasOpposing = body.transcript.some((t) => t.speaker === "opposing");
-  // A watched moot drives its own order of address: the schedule says when the
-  // bench turns to the other side (and when it must not), overriding the
-  // turn-count heuristics the interactive court uses.
-  // A closing phase never hands back to the other side: the invitations are
-  // addressed by name, and the ruling ends the sitting.
-  const canHearOpposing = body.phase
-    ? false
-    : body.holdOpposing
-      ? false
-      : body.turnTo
-        ? true
-        : counselTurns >= OPPOSING_MIN_TURNS &&
-          (!hasOpposing || sinceOpposing >= OPPOSING_COOLDOWN_TURNS);
+  // The interactive court and the watched moot share an explicit order of
+  // address. In student mode, return the decision alongside the spoken text.
+  const handoverPlan = judgeHandoverPlan(body);
+  const turnTarget = handoverPlan.target;
 
   const transcriptMessages: ChatMessage[] = body.transcript.slice(-20).map((t): ChatMessage => {
     if (t.speaker === "judge") return { role: "assistant", content: t.text };
@@ -214,10 +193,10 @@ export async function POST(req: NextRequest) {
           : "";
   // Same trick for the order of address in a watched moot.
   const turnHint =
-    body.turnTo
-      ? body.turnTo.opening
-        ? ` (The bench now hears counsel for the ${body.turnTo.side}: invite them, briefly, to make their opening submission — then stop. Do not ask them questions yet.)`
-        : ` (You are turning to counsel for the ${body.turnTo.side}: put the point just made to them and await their answer.)`
+    turnTarget
+      ? turnTarget.opening
+        ? ` (The bench now hears counsel for the ${turnTarget.side}: invite them, briefly, to make their opening submission — then stop. Do not ask them questions yet.)`
+        : ` (You are turning to counsel for the ${turnTarget.side}: put the point just made to them and await their answer.)`
       : body.holdOpposing
         ? " (The counsel on their feet continues after this — press them further. Do not hand over to the other side yet.)"
         : "";
@@ -229,7 +208,7 @@ export async function POST(req: NextRequest) {
 
   const lastSubmission = [...body.transcript].reverse().find((turn) =>
     turn.speaker === "counsel" || turn.speaker === "opposing")?.text ?? "";
-  const substantiveExchange = lastSubmission && !body.phase && !body.turnTo?.opening;
+  const substantiveExchange = lastSubmission && !body.phase && !turnTarget?.opening;
   const benchCue = substantiveExchange
     ? benchAuthorityCue(authorities, lastSubmission,
       body.transcript.filter((turn) => turn.speaker === "judge").slice(-8).map((turn) => turn.text))
@@ -238,7 +217,7 @@ export async function POST(req: NextRequest) {
   const messages: ChatMessage[] = [
     {
       role: "system",
-      content: judgeSystemPrompt(body.sectorId, body.problem, canHearOpposing, body.difficulty, body.phase, body.turnTo?.side, body.temperament) +
+      content: judgeSystemPrompt(body.sectorId, body.problem, false, body.difficulty, body.phase, turnTarget?.side, body.temperament) +
         `\n\nAUTHORITY STATUS IN THIS FORUM:\n${authorities.map((entry) => `- ${entry.ref}: ${authorityWeight(entry, body.problem)}`).join("\n")}\nOnly call a case binding where marked binding; do not upgrade an unclassified source.\n` +
         (sourceQuestionCues.length ? `\nSOURCE-JUDGMENT QUESTION CUES (private bench guidance):\n${sourceQuestionCues.map((question) => `- ${question}`).join("\n")}\nDuring substantive exchanges, draw on these disputed legal or evidentiary questions when they fit the fictional facts. Adapt the wording and procedural posture to this matter; ask only one focused question at a time and follow counsel's last answer. Spread the cues across the hearing rather than repeating one. Do not present these as verbatim questions from the real hearing, reveal the source judgment as inspiration, introduce facts absent from this moot, or force a cue that does not fit. Opening invitations and closing phases take priority over these cues.\n` : "") + context + citedContext + (benchCue ? `\n\n${benchCue}` : "") +
         "\n\nCITATION STYLE: The hearing record controls. Give a verified case's full citation when first mentioning it; after it has been fully cited by anyone, use its party names alone. Never use a report number by itself.",
@@ -250,6 +229,10 @@ export async function POST(req: NextRequest) {
         ? `The parties have closed. Deliver the ${bodyName}'s decision and orders now.`
         : body.phase === "closing-invite-first" || body.phase === "closing-invite-second"
           ? `Invite the next advocate to make their closing submission for the ${bodyName}.`
+          : turnTarget?.opening
+            ? `Invite counsel for the ${turnTarget.side} to make their opening submission, then stop.`
+          : turnTarget
+            ? `Put the last submission to counsel for the ${turnTarget.side} and invite their answer, then stop.`
           : transcriptMessages.length
             ? benchCue
               ? "Identify the legal premise at stake in the last submission, put a verified authority to counsel, and ask one fact-specific question in the scheduled order."
@@ -297,8 +280,9 @@ export async function POST(req: NextRequest) {
               if (namedCases.length) {
                 send({ type: "authorities", authorities: namedCases });
               }
-              const reply = ruling ? withRulingEnding(withRulingOpening(ev.content, bodyName)) : ev.content;
-              send({ type: "done", reply, latencyMs: Date.now() - start });
+              const clean = ev.content.replaceAll(HEAR_OPPOSING, "").trim();
+              const reply = ruling ? withRulingEnding(withRulingOpening(clean, bodyName)) : ensureJudgeInvitation(clean, turnTarget);
+              send({ type: "done", reply, handover: handoverPlan.handover, latencyMs: Date.now() - start });
             }
           }
         } catch (err) {
@@ -330,10 +314,10 @@ export async function POST(req: NextRequest) {
     const result = await chat(messages, llmOpts);
     const verified = authorities.filter((entry) => entry.verified !== false);
     const grounded = removeUnsupportedAuthoritySentences(result.content, verified);
-    const styled = completeCaseReferences(grounded, verified, body.transcript.map((turn) => turn.text));
+    const styled = completeCaseReferences(grounded, verified, body.transcript.map((turn) => turn.text)).replaceAll(HEAR_OPPOSING, "").trim();
     const reply = ruling
       ? withRulingEnding(withRulingOpening(styled || `The court has considered the record. On the evidence supplied, the issue must be decided by applying the governing legal principle to the proved facts. The court gives the order warranted by that finding.`, bodyName))
-      : styled || "Counsel, which fact in the record supports that proposition?";
+      : ensureJudgeInvitation(styled || "Counsel, which fact in the record supports that proposition?", turnTarget);
     // The bench's own reasons name cases too — those are part of the bundle
     // the student is meant to argue from, not just the ones retrieval found.
     const namedCases = authoritiesNamedIn(
@@ -343,6 +327,7 @@ export async function POST(req: NextRequest) {
     );
     return NextResponse.json({
       reply,
+      handover: handoverPlan.handover,
       authorities: [...namedCases, ...authorities],
       provider: result.provider,
       latencyMs: Date.now() - start,

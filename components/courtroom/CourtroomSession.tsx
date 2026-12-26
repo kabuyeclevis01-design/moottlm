@@ -74,6 +74,7 @@ export function CourtroomSession({
     addAuthorities,
     setLatency,
     setOpposingPending,
+    opposingPending,
     setMention,
   } = useSession();
 
@@ -108,7 +109,7 @@ export function CourtroomSession({
   const canChooseVoice = Boolean(problem && otherRole !== "respondent");
   const needsOpposingOpening = Boolean(problem && problem.side === proceeding.roles[1] &&
     !transcript.length && openingAttempt !== problem);
-  const canAddress = Boolean(problem && !needsOpposingOpening && !pendingReply && !humanTurn);
+  const canAddress = Boolean(problem && !needsOpposingOpening && !pendingReply && !humanTurn && !opposingPending);
   /** Which room the phone is looking at; desktop renders all three at once. */
   const [mobileTab, setMobileTab] = useState<MobileSessionTab>("court");
   const [visitedBrief, setVisitedBrief] = useState(false);
@@ -354,6 +355,7 @@ export function CourtroomSession({
     abortControllerRef.current = controller;
     const currentProblem = useSession.getState().problem;
     const role = opposingRole(currentProblem);
+    setStatus("thinking", `Counsel for the ${role} prepares to speak…`);
     const voice = role === "respondent" ? RESPONDENT_VOICE : opposingVoice;
     let text = recordedText;
     let audioUnavailable = false;
@@ -430,9 +432,15 @@ export function CourtroomSession({
   const hearOpening = async () => {
     if (!problem || !needsOpposingOpening || busyRef.current) return;
     busyRef.current = true;
+    abortRef.current = false;
     unlockAudio();
     setStatus("thinking", `Counsel for the ${otherRole} prepares to open`);
     try {
+      const invitation = `Counsel for the ${otherRole}, please make your opening submission.`;
+      addEntry({ speaker: "judge", text: invitation, at: Date.now() });
+      setStatus("judge-speaking", "The court speaks");
+      try { await judgeRef.current?.say(invitation, { voice: judgeVoice }); } catch { /* The other side still has the floor. */ }
+      if (abortRef.current) return;
       await fetchOpposing();
     } finally {
       busyRef.current = false;
@@ -496,21 +504,26 @@ export function CourtroomSession({
 
         if (!res.headers.get("content-type")?.includes("text/event-stream")) {
           const data = await res.json();
+          const reply = typeof data.reply === "string" ? data.reply.replaceAll(HEAR_OPPOSING, "").trim() : "";
+          if (!reply) throw new Error("The bench said nothing");
           setLatency(Date.now() - started);
           if (data.authorities) addAuthorities(data.authorities);
-          addEntry({ speaker: "judge", text: data.reply, at: Date.now() });
+          addEntry({ speaker: "judge", text: reply, at: Date.now() });
           setStatus("judge-speaking", "The court speaks");
-          await judgeRef.current?.say(data.reply, { voice: judgeVoice });
-          setStatus("idle");
+          try { await judgeRef.current?.say(reply, { voice: judgeVoice }); } catch { /* The handover still proceeds. */ }
+          if (data.handover && !abortRef.current) await fetchOpposing();
+          else if (!abortRef.current) setStatus("idle");
           return;
         }
 
         let firstDelta = 0;
         let failure = "";
+        let handover = false;
         const rawDeltas = (async function* () {
           for await (const ev of readJudgeStream(res)) {
             if (ev.type === "authorities") addAuthorities(ev.authorities);
             else if (ev.type === "error") failure = ev.message;
+            else if (ev.type === "done") handover = Boolean(ev.handover);
             else if (ev.type === "delta") {
               if (!firstDelta) {
                 firstDelta = Date.now();
@@ -522,7 +535,6 @@ export function CourtroomSession({
           }
         })();
 
-        let handover = false;
         let lastPaint = 0;
         const spoken = (async function* () {
           for await (const piece of stripSentinel(
