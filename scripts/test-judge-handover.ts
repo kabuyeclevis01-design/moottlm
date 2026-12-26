@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { ensureJudgeInvitation, judgeHandoverPlan } from "../lib/llm/handover";
+import { opposingFallback } from "../lib/llm/opposing-fallback";
+import { opposingSystemPrompt } from "../lib/llm/judge";
 import type { MootProblem } from "../lib/moot";
 import type { Speaker } from "../lib/store";
 
@@ -21,4 +23,9 @@ assert.deepEqual(judgeHandoverPlan({ problem, transcript: turns("counsel", "coun
   { target: { side: "respondent", opening: true }, handover: false });
 assert.equal(ensureJudgeInvitation("", { side: "respondent", opening: true }), "Counsel for the respondent, please make your opening submission.");
 assert.equal(ensureJudgeInvitation("Counsel for the respondent, you may open.", { side: "respondent", opening: true }), "Counsel for the respondent, you may open.");
+assert.match(opposingFallback(problem, true), /I appear for the respondent.*does not resolve causation/i);
+assert.match(opposingFallback({ ...problem, side: "complainant", proceeding: "human-rights-tribunal" }, false), /ask the tribunal/);
+assert.match(opposingSystemPrompt("tort", problem, "easy"), /Do not tease/);
+assert.match(opposingSystemPrompt("tort", problem, "moderate"), /one lightly pointed observation/);
+assert.match(opposingSystemPrompt("tort", problem, "supreme"), /sharp but professional skepticism/);
 console.log("Judge handover checks passed.");

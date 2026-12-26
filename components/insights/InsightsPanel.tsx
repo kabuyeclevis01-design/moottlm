@@ -259,8 +259,7 @@ function AuthoritiesCard({ className = "" }: { className?: string }) {
 }
 
 /**
- * Opposing counsel's latest submission, kept on screen so counsel can read it
- * while composing a rebuttal — the reason this side is written, not spoken.
+ * Keep the other side visible before and after it takes the floor.
  */
 function OpposingCard({ className = "" }: { className?: string }) {
   const transcript = useSession((s) => s.transcript);
@@ -269,7 +268,7 @@ function OpposingCard({ className = "" }: { className?: string }) {
   const latest = [...transcript].reverse().find((t) => t.speaker === "opposing");
   const side = opposingRole(problem);
 
-  if (!latest && !pending) return null;
+  if (!problem) return null;
 
   return (
     <div
@@ -278,7 +277,9 @@ function OpposingCard({ className = "" }: { className?: string }) {
       <h3 className="text-xs font-semibold uppercase tracking-wider text-rose-400">
         Counsel for the {side}
       </h3>
-      {pending && !latest ? (
+      {!latest && !pending ? (
+        <p className="mt-1.5 text-xs text-stone-500">Present and awaiting the bench&apos;s invitation.</p>
+      ) : pending && !latest ? (
         <p className="mt-1.5 text-xs text-stone-500">Rising to reply…</p>
       ) : (
         <div className="mt-1.5 min-h-0 flex-1 overflow-y-auto pr-1">
@@ -315,13 +316,10 @@ export function BriefPanel({
    *  only took up rail space there. The live courtroom still shows it. */
   showOpposing?: boolean;
 }) {
-  const hasOpposing = useSession(
-    (s) => s.opposingPending || s.transcript.some((t) => t.speaker === "opposing")
-  );
   return (
     <aside className="flex h-full w-full flex-col gap-4 overflow-y-auto border-r border-stone-800 bg-[#12100d] p-4 text-stone-200">
       <BriefCard className="max-h-64 flex-[3] shrink-0" watching={!showOpposing} />
-      {showOpposing && hasOpposing && (
+      {showOpposing && (
         <OpposingCard className="max-h-56 flex-[2] shrink-0" />
       )}
       <AuthoritiesCard className="min-h-40 flex-[4]" />

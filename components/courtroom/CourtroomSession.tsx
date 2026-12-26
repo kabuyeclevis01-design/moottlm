@@ -17,6 +17,7 @@ import { ReadingGuide } from "./ReadingGuide";
 import { speakAloud, unlockAudio, abortAllSpeech } from "@/lib/voice/tts";
 import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
 import { opposingRole, proceedingFor, type MootProblem } from "@/lib/moot";
+import { opposingFallback } from "@/lib/llm/opposing-fallback";
 
 import type { JudicialTemperament, SessionDifficulty } from "@/lib/llm/judge";
 
@@ -355,10 +356,12 @@ export function CourtroomSession({
     abortControllerRef.current = controller;
     const currentProblem = useSession.getState().problem;
     const role = opposingRole(currentProblem);
+    const opening = !useSession.getState().transcript.some((turn) => turn.speaker === "opposing");
     setStatus("thinking", `Counsel for the ${role} prepares to speak…`);
     const voice = role === "respondent" ? RESPONDENT_VOICE : opposingVoice;
     let text = recordedText;
     let audioUnavailable = false;
+    let usedFallback = false;
     try {
       if (!text) {
         const started = Date.now();
@@ -390,14 +393,26 @@ export function CourtroomSession({
           audioUnavailable = true;
           setPendingReply(null);
         } else {
-          setPendingReply({ text });
+          text = opposingFallback(currentProblem, opening);
+          usedFallback = true;
+          addEntry({ speaker: "opposing", text, at: Date.now() });
+          setPendingReply(null);
+          setStatus("counsel-speaking", `Counsel for the ${role} submits`);
+          setStreamingReply(text);
+          try {
+            audioUnavailable = !(await speakAloud(text, voice, controller.signal));
+          } catch {
+            audioUnavailable = true;
+          }
         }
       }
     } finally {
       setOpposingPending(false);
       if (!controller.signal.aborted) {
         setStreamingReply("");
-        setStatus("idle", audioUnavailable ? "Counsel's submission is on the record; audio was unavailable." : undefined);
+        setStatus("idle", audioUnavailable
+          ? "Counsel's submission is on the record; audio was unavailable."
+          : usedFallback ? "Counsel gave a brief response; the full submission was unavailable." : undefined);
       }
     }
   }, [sectorId, sessionId, difficulty, addEntry, addAuthorities, setOpposingPending, setStatus, opposingVoice, opponentMode]);
@@ -447,7 +462,7 @@ export function CourtroomSession({
       setOpeningAttempt(problem);
       if (!abortRef.current) {
         const detail = useSession.getState().statusDetail;
-        setStatus("idle", detail.includes("audio was unavailable")
+        setStatus("idle", detail.includes("unavailable")
           ? detail
           : useSession.getState().transcript.length ? "Your turn" : "Opening unavailable. You may proceed.");
       }

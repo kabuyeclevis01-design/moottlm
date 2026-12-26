@@ -164,6 +164,11 @@ export async function POST(req: NextRequest) {
   // address. In student mode, return the decision alongside the spoken text.
   const handoverPlan = judgeHandoverPlan(body);
   const turnTarget = handoverPlan.target;
+  const lastOpposingIndex = body.transcript.findLastIndex((turn) => turn.speaker === "opposing");
+  const exchangeSinceOpposing = body.transcript.slice(lastOpposingIndex + 1);
+  const firstCounselIndex = exchangeSinceOpposing.findIndex((turn) => turn.speaker === "counsel");
+  const followUpsSinceOpposing = firstCounselIndex < 0 ? 0 :
+    exchangeSinceOpposing.slice(firstCounselIndex + 1).filter((turn) => turn.speaker === "judge").length;
 
   const transcriptMessages: ChatMessage[] = body.transcript.slice(-20).map((t): ChatMessage => {
     if (t.speaker === "judge") return { role: "assistant", content: t.text };
@@ -220,7 +225,10 @@ export async function POST(req: NextRequest) {
       content: judgeSystemPrompt(body.sectorId, body.problem, false, body.difficulty, body.phase, turnTarget?.side, body.temperament) +
         `\n\nAUTHORITY STATUS IN THIS FORUM:\n${authorities.map((entry) => `- ${entry.ref}: ${authorityWeight(entry, body.problem)}`).join("\n")}\nOnly call a case binding where marked binding; do not upgrade an unclassified source.\n` +
         (sourceQuestionCues.length ? `\nSOURCE-JUDGMENT QUESTION CUES (private bench guidance):\n${sourceQuestionCues.map((question) => `- ${question}`).join("\n")}\nDuring substantive exchanges, draw on these disputed legal or evidentiary questions when they fit the fictional facts. Adapt the wording and procedural posture to this matter; ask only one focused question at a time and follow counsel's last answer. Spread the cues across the hearing rather than repeating one. Do not present these as verbatim questions from the real hearing, reveal the source judgment as inspiration, introduce facts absent from this moot, or force a cue that does not fit. Opening invitations and closing phases take priority over these cues.\n` : "") + context + citedContext + (benchCue ? `\n\n${benchCue}` : "") +
-        "\n\nCITATION STYLE: The hearing record controls. Give a verified case's full citation when first mentioning it; after it has been fully cited by anyone, use its party names alone. Never use a report number by itself.",
+        "\n\nCITATION STYLE: The hearing record controls. Give a verified case's full citation when first mentioning it; after it has been fully cited by anyone, use its party names alone. Never use a report number by itself." +
+        (!body.phase && !turnTarget && followUpsSinceOpposing > 0
+          ? "\n\nHEARING PACE: You have already challenged counsel since the other side last spoke. This is your final brief nudge on that point. If the answer remains weak, say why in one clause and shift to a different issue. Do not repeat an earlier question."
+          : ""),
     },
     ...transcriptMessages,
     {
