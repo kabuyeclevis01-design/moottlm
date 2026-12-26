@@ -2,8 +2,14 @@ import { hearingBody, type MootProblem, type PartyRole } from "@/lib/moot";
 
 /** A closing must ask for an outcome, not merely invite further scrutiny. */
 export function hasClosingPrayer(text: string): boolean {
-  return /\b(?:I|we)\s+(?:therefore\s+)?(?:ask|pray|invite|urge|request)\b[^.!?]{0,180}\b(?:dismiss|allow|affirm|uphold|set aside|quash|remit|grant|refuse|decline|enter judgment|acquit|convict|award|declare)\b/i.test(text) ||
-    /\bmy\s+prayer\s+is\b[^.!?]{0,180}\b(?:dismiss|allow|affirm|uphold|set aside|quash|remit|grant|refuse|decline|enter judgment|acquit|convict|award|declare)\b/i.test(text);
+  const action = "(?:dismiss(?:es|ed|al)?|allow(?:s|ed)?|affirm(?:s|ed|ation)?|uphold|upheld|set aside|quash(?:es|ed)?|remit(?:s|ted)?|grant(?:s|ed)?|refus(?:e|es|ed|al)|declin(?:e|es|ed)|enter(?:s|ed)? judgment|acquit(?:s|ted|tal)?|convict(?:s|ed|ion)?|award(?:s|ed)?|declar(?:e|es|ed|ation))";
+  const explicitRequest = /\b(?:I|we)\s+(?:therefore\s+)?(?:ask|pray|invite|urge|request)\b|\bmy\s+prayer\s+is\b/gi;
+  for (const match of text.matchAll(explicitRequest)) {
+    const request = text.slice(match.index, match.index + 180).split(/[.!?]/)[0];
+    if (/\b(?:test|consider|examine|review)\b/i.test(request)) continue;
+    if (new RegExp(`\\b${action}\\b`, "i").test(request)) return true;
+  }
+  return false;
 }
 
 function requestedOrder(problem: MootProblem | undefined, side: PartyRole): string {
