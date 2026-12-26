@@ -6,6 +6,7 @@ import { formatContext } from "@/lib/rag/store";
 import { advocacyBundle, CASE_SUBMISSION_RULE, sourceCaseAdvocacyRule, submitWithAuthorities, verifiedCaseMentioned } from "@/lib/kb/advocacy";
 import { authorityLedger } from "@/lib/kb/authority-ledger";
 import { authorityWeight } from "@/lib/kb/precedent";
+import { ensureClosingPrayer } from "@/lib/llm/closing-prayer";
 import type { Speaker } from "@/lib/store";
 
 export const runtime = "nodejs";
@@ -101,7 +102,7 @@ export async function POST(req: NextRequest) {
         ? `\n\n(You are the FIRST advocate to address the court. Begin "${proceedingFor(body.problem).address}" and introduce yourself and your party. Before citing law, give the court a short but complete chronological background from the brief: what began the dispute, what each side did or alleges, the decisive event and contested evidence, and how the matter reached this forum. Explain why the court must decide it now. Mark disputed facts as allegations. Then identify the live issue, the order you seek, and one verified case or governing section that frames your first argument. Aim for 160–190 spoken words, never more than 200. Do not add facts or a prior judgment absent from the brief.)`
         : `\n\n(This is your OPENING submission: begin "${proceedingFor(body.problem).address}", introduce yourself by name, state for whom you appear and name your assigned role — state the orders you seek, outline your issues, then open your first submission on your strongest authority: name the case or provision, state its ratio, and apply it to these facts. Hard limit: 115 words — count them, and stop at the limit rather than crowding in more points. Where a statute in the bundle governs that issue, give its rule alongside the case and apply both to the disputed fact.)`
       : phase === "closing-prayers"
-        ? "\n\n(This is your CLOSING submission: state the disposition and relief available in this proceeding. Two sentences at most. Do not argue new points.)"
+        ? `\n\n(This is your CLOSING submission for the ${side}: answer the decisive opposing point briefly, then end with an explicit first-person prayer asking the ${proceedingFor(body.problem).forum} for the order that serves your client. If you are the respondent to an appeal, ask the court to dismiss the appeal and affirm the decision below when that follows from your argument; for another proceeding, ask to dismiss the claim, petition, application or complaint as appropriate. Do not merely ask the court to test the evidence. Tie the prayer to the verified authority you relied on. Two or three sentences; no new point.)`
         : "\n\n(It is your turn to speak. Make your submission in two to four sentences, about eighty-five words at most — answer, authority, application, stated once. Ground it in an authority you have not already made the centre of a submission.)";
   const exchangeCue = replyToOpponent
     ? `\n\nOPPOSING COUNSEL'S LIVE POINT: ${lastOpponent.text.slice(0, 900)}\nAddress the bench. Begin by identifying one concrete claim opposing counsel just made, then answer it: accept its limited force, dispute its premise, or distinguish its authority on a material fact.${opponentCase ? ` The case to answer is ${opponentCase.ref}. If its full citation is already in the hearing record, address it by party names only; otherwise give its full name and citation. Use only the holding described in the verified bundle.` : " If you answer a case counsel cited, use its party names alone once it has been fully cited; never say only its report or case number."} Connect that answer to your own verified case or provision and the order you seek. Do not use a generic phrase such as "my learned friend is wrong" without naming the point.`
@@ -144,6 +145,7 @@ export async function POST(req: NextRequest) {
     }, phase, body.transcript.at(-1)?.speaker === "judge", body.transcript.map((turn) => turn.text));
     return NextResponse.json({
       ...result,
+      submission: phase === "closing-prayers" ? ensureClosingPrayer(result.submission, body.problem, side) : result.submission,
       side,
       latencyMs: Date.now() - start,
     });
