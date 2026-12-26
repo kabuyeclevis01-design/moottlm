@@ -110,12 +110,27 @@ async function test() {
   assert.equal(completeCaseReferences("My Lord, [2026] UGHC 166 answers that point.", reportedCase), "My Lord, Mumbere Godwin v Uganda, [2026] UGHC 166 answers that point.");
   assert.equal(completeCaseReferences("Mumbere Godwin vs Uganda answers that point.", reportedCase), "Mumbere Godwin vs Uganda, [2026] UGHC 166 answers that point.");
   assert.equal(completeCaseReferences("Mumbere Godwin v Uganda, [2026] UGHC 166 answers that point.", reportedCase), "Mumbere Godwin v Uganda, [2026] UGHC 166 answers that point.");
+  assert.equal(completeCaseReferences("Mumbere Godwin v Uganda, [2026] UGHC 166 answers that point.", reportedCase, ["Counsel previously cited Mumbere Godwin v Uganda, [2026] UGHC 166."]), "Mumbere Godwin v Uganda answers that point.");
+  assert.equal(completeCaseReferences("My Lord, [2026] UGHC 166 answers that point.", reportedCase, ["The court previously cited Mumbere Godwin v Uganda, [2026] UGHC 166."]), "My Lord, Mumbere Godwin v Uganda answers that point.");
+  assert.equal(completeCaseReferences("Mumbere Godwin v Uganda answers that point.", reportedCase, ["Counsel mentioned Mumbere Godwin v Uganda without a citation."]), "Mumbere Godwin v Uganda, [2026] UGHC 166 answers that point.");
+  assert.equal(completeCaseReferences("Mumbere Godwin v Uganda, [2026] UGHC 166 applies. Mumbere Godwin v Uganda, [2026] UGHC 166 also answers causation.", reportedCase), "Mumbere Godwin v Uganda, [2026] UGHC 166 applies. Mumbere Godwin v Uganda also answers causation.");
+  const onceStyled = completeCaseReferences("Mumbere Godwin v Uganda applies, and Mumbere Godwin v Uganda answers causation.", reportedCase);
+  assert.equal(onceStyled, "Mumbere Godwin v Uganda, [2026] UGHC 166 applies, and Mumbere Godwin v Uganda answers causation.");
+  assert.equal(completeCaseReferences(onceStyled, reportedCase), onceStyled);
   assert.equal(verifiedCaseMentioned("Opposing counsel invokes Mumbere Godwin vs Uganda, [2026] UGHC 166.", reportedCase)?.ref, reportedCase[0].ref);
   const workplaceCase = [{ id: "wangala", source: "case" as const, title: "Wangala v Steel and Tube Industries Limited", ref: "Wangala v Steel and Tube Industries Limited, [2024] UGHCCD 50", text: "", verified: true }];
   assert.equal(completeCaseReferences("The employer in Wangala was liable for unsafe machinery.", workplaceCase), "The employer in Wangala v Steel and Tube Industries Limited, [2024] UGHCCD 50 was liable for unsafe machinery.");
   assert.equal(completeCaseReferences("Wangala was injured at work.", workplaceCase), "Wangala was injured at work.");
   const docketCase = [{ id: "example", source: "case" as const, title: "Mumbere Godwin v Uganda", ref: "Mumbere Godwin v Uganda, UGHCC No. 3 of 2006", text: "", verified: true }];
   assert.equal(completeCaseReferences("My Lord, UGHCC No 3 of 2006 is distinguishable.", docketCase), "My Lord, Mumbere Godwin v Uganda, UGHCC No. 3 of 2006 is distinguishable.");
+  const fossCase = [{ id: "foss", source: "case" as const, title: "Foss v Harbottle", ref: "Foss v Harbottle, (1843) 67 ER 189", text: "", verified: true }];
+  assert.equal(completeCaseReferences("Foss vs Harbottle governs the question.", fossCase), "Foss vs Harbottle, (1843) 67 ER 189 governs the question.");
+  assert.equal(completeCaseReferences("Foss vs Harbottle, (1843) 67 ER 189 governs the question.", fossCase, ["Foss v Harbottle, (1843) 67 ER 189 was cited."]), "Foss vs Harbottle governs the question.");
+  assert.equal(completeCaseReferences("My Lord, (1843) 67 ER 189 applies.", fossCase, ["Foss v Harbottle, (1843) 67 ER 189 was cited."]), "My Lord, Foss v Harbottle applies.");
+  assert.equal(completeCaseReferences("Foss v Harbottle, (1843) 67 ER 189 and Mumbere Godwin v Uganda apply.", [...fossCase, ...reportedCase], ["The respondent cited Foss v Harbottle, (1843) 67 ER 189."]), "Foss v Harbottle and Mumbere Godwin v Uganda, [2026] UGHC 166 apply.");
+  const salomonCase = [{ id: "salomon", source: "case" as const, title: "Salomon v A Salomon & Co Ltd", ref: "Salomon v A Salomon & Co Ltd, [1897] AC 22 (HL)", text: "", verified: true }];
+  assert.equal(completeCaseReferences("Salomon vs A Salomon & Co Ltd, [1897] AC 22 (HL) supports that point.", salomonCase), "Salomon vs A Salomon & Co Ltd, [1897] AC 22 (HL) supports that point.");
+  assert.equal(completeCaseReferences("Salomon vs A Salomon & Co Ltd, [1897] AC 22 (HL) supports that point.", salomonCase, ["Salomon v A Salomon & Co Ltd, [1897] AC 22 (HL) was cited."]), "Salomon vs A Salomon & Co Ltd supports that point.");
   assert.deepEqual(unsupportedAuthorityMentions("My Lord, UGHCC No 3 of 2006 is distinguishable.", reportedCase), ["UGHCC No 3 of 2006"]);
   console.log("Hearing language checks passed.");
 }

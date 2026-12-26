@@ -64,7 +64,7 @@ export async function POST(req: NextRequest) {
     })
     .join("\n");
   const exchangeCue = lastCounsel && !opening
-    ? `\n\nCOUNSEL'S LIVE POINT: ${lastCounsel.text.slice(0, 900)}\nIn your next submission, identify one concrete proposition counsel has just advanced and answer it through the bench.${opponentCase ? ` Counsel relies on ${opponentCase.ref}. Address that case by its full name and citation before advancing your own authority. Use only its verified holding.` : " If you address counsel's case, give its full party names and verified citation together, even though it was named earlier."} Say what you accept or contest, then apply a verified case or provision to the disputed fact. Do not offer a standalone speech or a generic statement of disagreement.`
+    ? `\n\nCOUNSEL'S LIVE POINT: ${lastCounsel.text.slice(0, 900)}\nIn your next submission, identify one concrete proposition counsel has just advanced and answer it through the bench.${opponentCase ? ` Counsel relies on ${opponentCase.ref}. If the hearing has already fully cited it, address it by party names only; otherwise give its full name and citation. Use only its verified holding.` : " If you address counsel's case, use party names alone after its full citation is on the record."} Say what you accept or contest, then apply a verified case or provision to the disputed fact. Do not offer a standalone speech or a generic statement of disagreement.`
     : "";
 
   const ledger = authorityLedger({
@@ -100,7 +100,7 @@ export async function POST(req: NextRequest) {
       maxTokens: 400,
       timeoutMs: 20_000,
       signal: req.signal,
-    }, opening ? "opening" : undefined, body.transcript.at(-1)?.speaker === "judge");
+    }, opening ? "opening" : undefined, body.transcript.at(-1)?.speaker === "judge", body.transcript.map((turn) => turn.text));
     return NextResponse.json({
       ...result,
       side,

@@ -127,7 +127,7 @@ async function fetchTurn(opts: {
           phase,
           turnTo,
           holdOpposing,
-          transcript: transcript.slice(-20),
+          transcript,
         }),
       });
       if (!res.ok) return null;
@@ -149,7 +149,7 @@ async function fetchTurn(opts: {
         phase: phase === "closing-prayers" || phase === "opening" ? phase : undefined,
         introduceMatter: speaker === "first" && phase === "opening",
         voiceGender: VOICE_GENDER[speaker],
-        transcript: transcript.slice(-14),
+        transcript,
       }),
     });
     if (!res.ok) return null;

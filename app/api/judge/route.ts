@@ -1,5 +1,5 @@
 import { hearingBody, opposingRole, proceedingFor, type PartyRole } from "@/lib/moot";
-import { advocacyBundle, removeUnsupportedAuthoritySentences } from "@/lib/kb/advocacy";
+import { advocacyBundle, completeCaseReferences, removeUnsupportedAuthoritySentences } from "@/lib/kb/advocacy";
 import { mootReferenceCase } from "@/lib/kb/curated";
 import { sourceQuestions } from "@/lib/kb/source-questions";
 import { benchAuthorityCue } from "@/lib/kb/bench-cue";
@@ -240,7 +240,8 @@ export async function POST(req: NextRequest) {
       role: "system",
       content: judgeSystemPrompt(body.sectorId, body.problem, canHearOpposing, body.difficulty, body.phase, body.turnTo?.side, body.temperament) +
         `\n\nAUTHORITY STATUS IN THIS FORUM:\n${authorities.map((entry) => `- ${entry.ref}: ${authorityWeight(entry, body.problem)}`).join("\n")}\nOnly call a case binding where marked binding; do not upgrade an unclassified source.\n` +
-        (sourceQuestionCues.length ? `\nSOURCE-JUDGMENT QUESTION CUES (private bench guidance):\n${sourceQuestionCues.map((question) => `- ${question}`).join("\n")}\nDuring substantive exchanges, draw on these disputed legal or evidentiary questions when they fit the fictional facts. Adapt the wording and procedural posture to this matter; ask only one focused question at a time and follow counsel's last answer. Spread the cues across the hearing rather than repeating one. Do not present these as verbatim questions from the real hearing, reveal the source judgment as inspiration, introduce facts absent from this moot, or force a cue that does not fit. Opening invitations and closing phases take priority over these cues.\n` : "") + context + citedContext + (benchCue ? `\n\n${benchCue}` : ""),
+        (sourceQuestionCues.length ? `\nSOURCE-JUDGMENT QUESTION CUES (private bench guidance):\n${sourceQuestionCues.map((question) => `- ${question}`).join("\n")}\nDuring substantive exchanges, draw on these disputed legal or evidentiary questions when they fit the fictional facts. Adapt the wording and procedural posture to this matter; ask only one focused question at a time and follow counsel's last answer. Spread the cues across the hearing rather than repeating one. Do not present these as verbatim questions from the real hearing, reveal the source judgment as inspiration, introduce facts absent from this moot, or force a cue that does not fit. Opening invitations and closing phases take priority over these cues.\n` : "") + context + citedContext + (benchCue ? `\n\n${benchCue}` : "") +
+        "\n\nCITATION STYLE: The hearing record controls. Give a verified case's full citation when first mentioning it; after it has been fully cited by anyone, use its party names alone. Never use a report number by itself.",
     },
     ...transcriptMessages,
     {
@@ -327,10 +328,12 @@ export async function POST(req: NextRequest) {
 
   try {
     const result = await chat(messages, llmOpts);
-    const grounded = removeUnsupportedAuthoritySentences(result.content, authorities.filter((entry) => entry.verified !== false));
+    const verified = authorities.filter((entry) => entry.verified !== false);
+    const grounded = removeUnsupportedAuthoritySentences(result.content, verified);
+    const styled = completeCaseReferences(grounded, verified, body.transcript.map((turn) => turn.text));
     const reply = ruling
-      ? withRulingEnding(withRulingOpening(grounded || `The court has considered the record. On the evidence supplied, the issue must be decided by applying the governing legal principle to the proved facts. The court gives the order warranted by that finding.`, bodyName))
-      : grounded || "Counsel, which fact in the record supports that proposition?";
+      ? withRulingEnding(withRulingOpening(styled || `The court has considered the record. On the evidence supplied, the issue must be decided by applying the governing legal principle to the proved facts. The court gives the order warranted by that finding.`, bodyName))
+      : styled || "Counsel, which fact in the record supports that proposition?";
     // The bench's own reasons name cases too — those are part of the bundle
     // the student is meant to argue from, not just the ones retrieval found.
     const namedCases = authoritiesNamedIn(
