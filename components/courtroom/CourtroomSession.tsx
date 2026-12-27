@@ -7,7 +7,6 @@ import { BriefPanel, InsightsPanel, RecordPanel } from "@/components/insights/In
 import { MobileSessionNav, type MobileSessionTab } from "./MobileSessionNav";
 import { useSession } from "@/lib/store";
 import { createRecognizer, sttSupported } from "@/lib/voice/stt";
-import { audioCaptureSupported, startAudioTurn, type AudioTurnRecorder } from "@/lib/voice/eleven-stt";
 import { HEAR_OPPOSING } from "@/lib/llm/judge";
 import { detectCaseMentions } from "@/lib/kb/case-mentions";
 import { CaseConfirmBar } from "./CaseConfirmBar";
@@ -42,8 +41,6 @@ export function CourtroomSession({
 }) {
   const judgeRef = useRef<JudgeAvatarHandle>(null);
   const recRef = useRef<ReturnType<typeof createRecognizer>>(null);
-  const audioStartRef = useRef<Promise<AudioTurnRecorder> | null>(null);
-  const audioControllerRef = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const phaseRef = useRef<HearingPhase>("ready");
@@ -83,7 +80,6 @@ export function CourtroomSession({
   /** Current spoken text for the reading guide. */
   const [streamingReply, setStreamingReply] = useState("");
   const [micAvailable, setMicAvailable] = useState(true);
-  const [elevenSttAvailable, setElevenSttAvailable] = useState(false);
   // Frost is the bench across both courtrooms; godfrey belongs to the clerk.
   const [judgeVoice] = useState("frost");
   const proceeding = proceedingFor(problem);
@@ -104,20 +100,8 @@ export function CourtroomSession({
     return () => window.clearTimeout(id);
   }, []);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/stt").then((res) => res.json()).then((data: { available?: boolean }) => {
-      if (cancelled) return;
-      const available = Boolean(data.available && audioCaptureSupported());
-      setElevenSttAvailable(available);
-      setMicAvailable(sttSupported() || available);
-    }).catch(() => { /* Browser recognition or typing remains available. */ });
-    return () => { cancelled = true; };
-  }, []);
-
   useEffect(() => () => {
     abortControllerRef.current?.abort();
-    audioControllerRef.current?.abort();
     abortAllSpeech();
   }, []);
 
@@ -270,31 +254,10 @@ export function CourtroomSession({
 
   const startListening = useCallback((silent: boolean | React.SyntheticEvent = false) => {
     const isSilent = silent === true;
-    if (!canAddress || busyRef.current || recRef.current || audioStartRef.current) return;
+    if (!canAddress || busyRef.current || recRef.current) return;
     // Mobile browsers require audio to be unlocked by a direct user gesture;
     // waiting until the judge replies is too late for autoplay permission.
     unlockAudio();
-    if (elevenSttAvailable) {
-      const controller = new AbortController();
-      audioControllerRef.current = controller;
-      const session = useSession.getState();
-      const keyterms = [session.problem?.reference?.title,
-        ...session.citedCases.map((entry) => entry.caseName),
-        ...session.authorities.filter((entry) => entry.source === "case").map((entry) => entry.title)]
-        .filter((term): term is string => Boolean(term && term.trim()))
-        .slice(0, 12);
-      const started = startAudioTurn(keyterms, controller.signal);
-      audioStartRef.current = started;
-      started.catch((err) => {
-        if (audioStartRef.current !== started) return;
-        audioStartRef.current = null;
-        if (controller.signal.aborted) return;
-        setStatus("error", err instanceof Error ? `Microphone unavailable: ${err.message}` : "Microphone unavailable. Type your submission below.");
-        setPreferTyping(true);
-      });
-      if (!isSilent) setStatus("listening", "Recording your submission…");
-      return;
-    }
     const rec = createRecognizer({
       onInterim: (text) => {
         setInterim(text);
@@ -321,38 +284,10 @@ export function CourtroomSession({
     recRef.current = rec;
     if (!isSilent) setStatus("listening", "The court is listening…");
     try { rec.start(); } catch { }
-  }, [canAddress, elevenSttAvailable, setStatus, setInterim]);
+  }, [canAddress, setStatus, setInterim]);
 
   const stopListening = useCallback((cancel: boolean | React.SyntheticEvent = false) => {
     const isCancel = cancel === true;
-    const audioStart = audioStartRef.current;
-    if (audioStart) {
-      audioStartRef.current = null;
-      const controller = audioControllerRef.current;
-      if (isCancel) controller?.abort();
-      else setStatus("thinking", "Transcribing your submission…");
-      void (async () => {
-        try {
-          const recorder = await audioStart;
-          if (isCancel || controller?.signal.aborted) { recorder.abort(); return; }
-          const text = await recorder.stop();
-          if (controller?.signal.aborted) return;
-          if (text) handleUtteranceRef.current?.(text);
-          else setStatus("idle", "No speech was detected. Please try again.");
-        } catch (err) {
-          if (!controller?.signal.aborted) {
-            if (err instanceof Error && (err.message === "ElevenLabs key rejected" || err.message === "ElevenLabs quota exceeded")) {
-              setElevenSttAvailable(false);
-              setMicAvailable(sttSupported());
-              setStatus("error", `${err.message}. Browser recognition is available for your next turn, or you may type.`);
-            } else setStatus("error", err instanceof Error ? err.message : "Transcription unavailable. Please try typing.");
-          }
-        } finally {
-          if (audioControllerRef.current === controller) audioControllerRef.current = null;
-        }
-      })();
-      return;
-    }
     const rec = recRef.current;
     if (!rec) return;
     if (!busyRef.current && !isCancel) setStatus("thinking", "The bench considers…");
