@@ -22,7 +22,7 @@ async function main() {
     globalThis.fetch = async (input, init) => {
       assert.equal(input, "https://api.elevenlabs.io/v1/speech-to-text");
       const form = init?.body as FormData;
-      if (!form.has("file")) return Response.json({ detail: { status: "missing_file" } }, { status: 422 });
+      if ((form.get("file") as File).name === "status.wav") return Response.json({ text: "" });
       called = true;
       assert.equal(form.get("model_id"), "scribe_v3");
       assert.equal(form.get("numbers_format"), "digits");

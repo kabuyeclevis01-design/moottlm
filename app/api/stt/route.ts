@@ -13,6 +13,30 @@ async function providerErrorCode(res: Response): Promise<string> {
   return /^[a-z_]{1,60}$/.test(code) ? code : "unknown";
 }
 
+function statusProbeAudio(): File {
+  // A valid 0.2-second mono WAV reaches the provider's quota check. Invalid
+  // requests can return 422 before quota is checked and give a false positive.
+  const sampleCount = 3200;
+  const bytes = new ArrayBuffer(44 + sampleCount * 2);
+  const view = new DataView(bytes);
+  const label = (offset: number, text: string) => {
+    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+  };
+  label(0, "RIFF");
+  view.setUint32(4, bytes.byteLength - 8, true);
+  label(8, "WAVEfmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, 16000, true);
+  view.setUint32(28, 32000, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  label(36, "data");
+  view.setUint32(40, sampleCount * 2, true);
+  return new File([bytes], "status.wav", { type: "audio/wav" });
+}
+
 export async function GET() {
   const key = process.env.ELEVENLABS_API_KEY;
   if (!key) return NextResponse.json({ available: false, reason: "not_configured" }, { headers: responseHeaders });
@@ -24,15 +48,14 @@ export async function GET() {
   try {
     const probe = new FormData();
     probe.set("model_id", "scribe_v3");
+    probe.set("file", statusProbeAudio());
     const res = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
       method: "POST",
       headers: { "xi-api-key": key },
       body: probe,
       signal: AbortSignal.timeout(4000),
     });
-    // Missing audio should fail validation without using credits. Authentication
-    // and quota errors are reported before any transcription is attempted.
-    available = res.ok || res.status === 400 || res.status === 422;
+    available = res.ok;
     if (!available) reason = await providerErrorCode(res);
   } catch { reason = "provider_unavailable"; }
   keyCheck = { available, reason, checkedAt: Date.now() };
