@@ -21,17 +21,18 @@ async function main() {
     return Response.json({ text: "Foss v Harbottle governs this point." });
   };
 
-  const form = new FormData();
-  form.set("file", new File([new Uint8Array(200)], "submission.webm", { type: "audio/webm" }));
-  form.set("keyterms", JSON.stringify(["Foss v Harbottle", "<invalid>"]));
-  const response = await POST(new NextRequest("http://localhost/api/stt", { method: "POST", body: form }));
+  const response = await POST(new NextRequest("http://localhost/api/stt", {
+    method: "POST",
+    headers: { "Content-Type": "audio/webm", "X-Moot-Keyterms": encodeURIComponent(JSON.stringify(["Foss v Harbottle", "<invalid>"])) },
+    body: new Uint8Array(200),
+  }));
   assert.equal(response.status, 200);
   assert.equal((await response.json()).text, "Foss v Harbottle governs this point.");
   assert.equal(called, true);
 
-  const invalid = new FormData();
-  invalid.set("file", new File([new Uint8Array(10)], "submission.webm", { type: "audio/webm" }));
-  assert.equal((await POST(new NextRequest("http://localhost/api/stt", { method: "POST", body: invalid }))).status, 400);
+  assert.equal((await POST(new NextRequest("http://localhost/api/stt", {
+    method: "POST", headers: { "Content-Type": "audio/webm" }, body: new Uint8Array(10),
+  }))).status, 400);
   console.log("ElevenLabs transcription route checks passed");
   } finally {
     globalThis.fetch = previousFetch;

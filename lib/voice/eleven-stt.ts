@@ -45,12 +45,13 @@ export async function startAudioTurn(keyterms: string[], signal: AbortSignal): P
         try {
           const audio = await recorded;
           if (signal.aborted) return "";
-          const form = new FormData();
-          form.set("file", audio, audio.type.includes("mp4") ? "submission.mp4" : "submission.webm");
-          form.set("keyterms", JSON.stringify(keyterms));
           const res = await fetch("/api/stt", {
             method: "POST",
-            body: form,
+            headers: {
+              "Content-Type": audio.type || "audio/webm",
+              "X-Moot-Keyterms": encodeURIComponent(JSON.stringify(keyterms)),
+            },
+            body: audio,
             signal: AbortSignal.any([signal, AbortSignal.timeout(40_000)]),
           });
           const data: { text?: string; error?: string } = await res.json();

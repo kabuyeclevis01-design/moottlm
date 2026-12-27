@@ -19,15 +19,18 @@ export async function POST(req: NextRequest) {
   let file: File;
   let keyterms: string[] = [];
   try {
-    const incoming = await req.formData();
-    const audio = incoming.get("file");
-    if (!(audio instanceof File) || !audio.type.startsWith("audio/") || audio.size < 100 || audio.size > MAX_AUDIO_BYTES) {
+    const mime = req.headers.get("content-type")?.split(";")[0].trim().toLowerCase();
+    if (!mime?.startsWith("audio/")) {
       return NextResponse.json({ error: "A valid audio recording is required" }, { status: 400, headers: responseHeaders });
     }
-    file = audio;
-    const rawTerms = incoming.get("keyterms");
-    if (typeof rawTerms === "string") {
-      const requested = JSON.parse(rawTerms);
+    const bytes = await req.arrayBuffer();
+    if (bytes.byteLength < 100 || bytes.byteLength > MAX_AUDIO_BYTES) {
+      return NextResponse.json({ error: "A valid audio recording is required" }, { status: 400, headers: responseHeaders });
+    }
+    file = new File([bytes], mime.includes("mp4") ? "submission.mp4" : mime.includes("aiff") ? "submission.aiff" : "submission.webm", { type: mime });
+    const rawTerms = req.headers.get("x-moot-keyterms");
+    if (rawTerms) {
+      const requested = JSON.parse(decodeURIComponent(rawTerms));
       if (Array.isArray(requested)) keyterms = requested.filter((term): term is string =>
         typeof term === "string" && term.length <= 50 && term.trim().split(/\s+/).length <= 5 &&
         !/[<>{}\[\]\\]/.test(term)).slice(0, 12);
