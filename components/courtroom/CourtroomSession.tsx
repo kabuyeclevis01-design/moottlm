@@ -340,7 +340,13 @@ export function CourtroomSession({
           if (text) handleUtteranceRef.current?.(text);
           else setStatus("idle", "No speech was detected. Please try again.");
         } catch (err) {
-          if (!controller?.signal.aborted) setStatus("error", err instanceof Error ? err.message : "Transcription unavailable. Please try typing.");
+          if (!controller?.signal.aborted) {
+            if (err instanceof Error && err.message === "ElevenLabs key rejected") {
+              setElevenSttAvailable(false);
+              setMicAvailable(sttSupported());
+              setStatus("error", "ElevenLabs key rejected. Browser recognition is available for your next turn, or you may type.");
+            } else setStatus("error", err instanceof Error ? err.message : "Transcription unavailable. Please try typing.");
+          }
         } finally {
           if (audioControllerRef.current === controller) audioControllerRef.current = null;
         }
