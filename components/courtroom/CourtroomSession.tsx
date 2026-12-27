@@ -19,7 +19,7 @@ import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
 import { opposingRole, proceedingFor, type MootProblem } from "@/lib/moot";
 import { opposingFallback } from "@/lib/llm/opposing-fallback";
 
-import type { JudicialTemperament, SessionDifficulty } from "@/lib/llm/judge";
+import type { SessionDifficulty } from "@/lib/llm/judge";
 
 /**
  * Stream the bench's reply instead of waiting for the whole ruling.
@@ -31,16 +31,6 @@ const STREAMING = false;
 
 // Count preparation time toward the handover between speakers.
 const SUBMISSION_GAP_MS = 1400;
-
-/** Voice choices for the other side, shared by the desktop select and the phone's Brief tab. */
-const OPPOSING_VOICES = [
-  ["marlu", "Marlu"],
-  ["godfrey", "Godfrey"],
-  ["astra", "Astra"],
-  ["orion", "Orion"],
-  ["belle", "Belle"],
-  ["lintel", "Lintel (female)"],
-] as const;
 
 export function CourtroomSession({
   sessionId,
@@ -96,21 +86,13 @@ export function CourtroomSession({
   const [micAvailable, setMicAvailable] = useState(true);
   // Frost is the bench across both courtrooms; godfrey belongs to the clerk.
   const [judgeVoice] = useState("frost");
-  const [opposingVoice, setOpposingVoice] = useState("lintel");
-  const [opponentMode, setOpponentMode] = useState<"ai" | "human">("ai");
-  const [temperament, setTemperament] = useState<JudicialTemperament>("inquisitive");
-  const [humanTurn, setHumanTurn] = useState(false);
-  const [humanText, setHumanText] = useState("");
-  const [humanListening, setHumanListening] = useState(false);
-  const humanRecRef = useRef<ReturnType<typeof createRecognizer>>(null);
   const [pendingReply, setPendingReply] = useState<{ text?: string } | null>(null);
   const [openingAttempt, setOpeningAttempt] = useState<MootProblem | null>(null);
   const proceeding = proceedingFor(problem);
   const otherRole = opposingRole(problem);
-  const canChooseVoice = Boolean(problem && otherRole !== "respondent");
   const needsOpposingOpening = Boolean(problem && problem.side === proceeding.roles[1] &&
     !transcript.length && openingAttempt !== problem);
-  const canAddress = Boolean(problem && !needsOpposingOpening && !pendingReply && !humanTurn && !opposingPending);
+  const canAddress = Boolean(problem && !needsOpposingOpening && !pendingReply && !opposingPending);
   /** Which room the phone is looking at; desktop renders all three at once. */
   const [mobileTab, setMobileTab] = useState<MobileSessionTab>("court");
   const [visitedBrief, setVisitedBrief] = useState(false);
@@ -345,11 +327,6 @@ export function CourtroomSession({
    * Fetch opposing counsel's submission and put it on the record.
    */
   const fetchOpposing = useCallback(async (recordedText?: string) => {
-    if (opponentMode === "human") {
-      setHumanTurn(true);
-      setStatus("idle", `Counsel for the ${opposingRole(useSession.getState().problem)} has the floor`);
-      return;
-    }
     setOpposingPending(true);
     abortRef.current = false;
     const controller = new AbortController();
@@ -358,7 +335,7 @@ export function CourtroomSession({
     const role = opposingRole(currentProblem);
     const opening = !useSession.getState().transcript.some((turn) => turn.speaker === "opposing");
     setStatus("thinking", `Counsel for the ${role} prepares to speak…`);
-    const voice = role === "respondent" ? RESPONDENT_VOICE : opposingVoice;
+    const voice = RESPONDENT_VOICE;
     let text = recordedText;
     let audioUnavailable = false;
     let usedFallback = false;
@@ -415,34 +392,7 @@ export function CourtroomSession({
           : usedFallback ? "Counsel gave a brief response; the full submission was unavailable." : undefined);
       }
     }
-  }, [sectorId, sessionId, difficulty, addEntry, addAuthorities, setOpposingPending, setStatus, opposingVoice, opponentMode]);
-
-  const submitHuman = () => {
-    const text = humanText.trim();
-    if (!humanTurn || !text) return;
-    addEntry({ speaker: "opposing", text, at: Date.now() });
-    setHumanText("");
-    setHumanTurn(false);
-    setStatus("idle", "Your turn");
-  };
-
-  const toggleHumanMic = () => {
-    if (humanListening) {
-      humanRecRef.current?.stop();
-      setHumanListening(false);
-      return;
-    }
-    const rec = createRecognizer({
-      onInterim: setHumanText,
-      onFinal: setHumanText,
-      onEnd: () => setHumanListening(false),
-      onError: () => setHumanListening(false),
-    });
-    if (!rec) return;
-    humanRecRef.current = rec;
-    setHumanListening(true);
-    try { rec.start(); } catch { setHumanListening(false); }
-  };
+  }, [sectorId, sessionId, difficulty, addEntry, addAuthorities, setOpposingPending, setStatus]);
 
   const hearOpening = async () => {
     if (!problem || !needsOpposingOpening || busyRef.current) return;
@@ -505,7 +455,6 @@ export function CourtroomSession({
           body: JSON.stringify({
             sectorId,
             difficulty,
-            temperament,
             scope: sessionId,
             citedCases: useSession.getState().citedCases,
             problem: useSession.getState().problem ?? undefined,
@@ -599,7 +548,7 @@ export function CourtroomSession({
         busyRef.current = false;
       }
     },
-    [canAddress, sectorId, sessionId, difficulty, temperament, addEntry, setStatus, addAuthorities, setLatency, setMention, fetchOpposing, judgeVoice, setInterim]
+    [canAddress, sectorId, sessionId, difficulty, addEntry, setStatus, addAuthorities, setLatency, setMention, fetchOpposing, judgeVoice, setInterim]
   );
   useEffect(() => { handleUtteranceRef.current = handleUtterance; }, [handleUtterance]);
 
@@ -672,26 +621,6 @@ export function CourtroomSession({
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-          <select value={temperament} onChange={(event) => setTemperament(event.target.value as JudicialTemperament)} aria-label="Judicial temperament" className="max-w-24 rounded-md border border-stone-700 bg-stone-900 px-1 py-1 text-xs text-stone-300 sm:max-w-none">
-            <option value="inquisitive">Inquisitive judge</option><option value="strict">Strict judge</option><option value="technical">Technical judge</option>
-          </select>
-          <select value={opponentMode} onChange={(event) => setOpponentMode(event.target.value as "ai" | "human")} disabled={transcript.length > 0 || humanTurn} aria-label="Opposing counsel mode" className="max-w-24 rounded-md border border-stone-700 bg-stone-900 px-1 py-1 text-xs text-stone-300 disabled:opacity-50 sm:max-w-none">
-            <option value="ai">AI opponent</option><option value="human">Human opponent</option>
-          </select>
-          {canChooseVoice && (
-            <select
-              value={opposingVoice}
-              onChange={(e) => setOpposingVoice(e.target.value)}
-              aria-label="Opposing counsel's voice"
-              className="hidden rounded-md border border-stone-700 bg-stone-900 px-2 py-1 text-xs text-stone-300 outline-none focus:border-amber-600 lg:block"
-            >
-              {OPPOSING_VOICES.map(([id, label]) => (
-                <option key={id} value={id}>
-                  Opposing: {label}
-                </option>
-              ))}
-            </select>
-          )}
           <span className="hidden w-24 text-right text-xs text-stone-600 sm:inline">
             {statusDetail || status}
           </span>
@@ -761,16 +690,7 @@ export function CourtroomSession({
                 Open for the {problem.side} with “{proceeding.address}…”
               </p>
             )}
-            {humanTurn ? (
-              <div className="w-full max-w-xl rounded-lg border border-amber-800/50 bg-stone-950/95 p-3">
-                <p className="mb-2 text-sm text-amber-300">Counsel for the {otherRole}: make your submission</p>
-                <textarea value={humanText} onChange={(event) => setHumanText(event.target.value)} rows={3} className="w-full rounded-md border border-stone-700 bg-stone-900 p-2 text-sm text-stone-100" placeholder="The other advocate's argument goes on the record here" />
-                <div className="mt-2 flex gap-2">
-                  {micAvailable && <button type="button" onClick={toggleHumanMic} className="rounded-md border border-stone-600 px-3 py-2 text-xs">{humanListening ? "Stop dictation" : "Dictate"}</button>}
-                  <button type="button" onClick={submitHuman} disabled={!humanText.trim() || humanListening} className="rounded-md bg-amber-500 px-3 py-2 text-xs font-medium text-stone-950 disabled:opacity-40">Submit and hand back</button>
-                </div>
-              </div>
-            ) : pendingReply ? (
+            {pendingReply ? (
               <div className="flex max-w-xl flex-col items-center gap-2 rounded-lg bg-stone-950/90 p-3 text-sm text-stone-200">
                 <p className="max-h-32 overflow-y-auto">{pendingReply.text || `Counsel for the ${otherRole} is still due to speak.`}</p>
                 <button disabled={busy} className="rounded-full bg-amber-500 px-4 py-2 text-stone-950" onClick={async () => {
@@ -868,11 +788,6 @@ export function CourtroomSession({
           the avatar and any speech in flight are never torn down by a tab tap. */}
       {visitedBrief && (
         <div className={`absolute inset-0 z-10 min-h-0 flex-col lg:hidden ${mobileTab === "brief" ? "flex" : "hidden"}`}>
-          {canChooseVoice && (
-            <div className="shrink-0 border-b border-stone-800 bg-[#12100d] p-3">
-              <OpposingVoiceCard value={opposingVoice} onChange={setOpposingVoice} />
-            </div>
-          )}
           <div className="min-h-0 flex-1 overflow-hidden">
             <BriefPanel sessionId={sessionId} sectorId={sectorId} />
           </div>
@@ -885,38 +800,6 @@ export function CourtroomSession({
         </div>
       )}
       </div>
-    </div>
-  );
-}
-
-/**
- * The voice control that lives in the phone's Brief tab. On desktop the same
- * setting is in the header; a phone header has no room for a select.
- */
-function OpposingVoiceCard({
-  value,
-  onChange,
-}: {
-  value: string;
-  onChange: (voice: string) => void;
-}) {
-  return (
-    <div className="rounded-lg border border-stone-800 bg-stone-900/60 p-3">
-      <h3 className="text-xs font-semibold uppercase tracking-wider text-amber-500">
-        Opposing counsel&apos;s voice
-      </h3>
-      <select
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
-        aria-label="Opposing counsel's voice"
-        className="mt-2 w-full rounded-md border border-stone-700 bg-stone-900 px-3 py-2 text-sm text-stone-300 outline-none focus:border-amber-600"
-      >
-        {OPPOSING_VOICES.map(([id, label]) => (
-          <option key={id} value={id}>
-            {label}
-          </option>
-        ))}
-      </select>
     </div>
   );
 }
