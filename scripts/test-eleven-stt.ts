@@ -36,11 +36,13 @@ async function main() {
     assert.equal(called, true);
     assert.equal((await POST(recording(10))).status, 400);
 
-    globalThis.fetch = async () => new Response(null, { status: 401 });
+    globalThis.fetch = async () => Response.json({ detail: { status: "quota_exceeded" } }, { status: 401 });
     const unauthorized = await POST(recording());
     assert.equal(unauthorized.status, 503);
-    assert.equal((await unauthorized.json()).code, "elevenlabs_auth");
-    assert.equal((await (await GET()).json()).available, false);
+    assert.equal((await unauthorized.json()).code, "elevenlabs_quota");
+    const checked = await (await GET()).json();
+    assert.equal(checked.available, false);
+    assert.equal(checked.reason, "quota_exceeded");
     console.log("ElevenLabs transcription route checks passed");
   } finally {
     globalThis.fetch = previousFetch;

@@ -341,10 +341,10 @@ export function CourtroomSession({
           else setStatus("idle", "No speech was detected. Please try again.");
         } catch (err) {
           if (!controller?.signal.aborted) {
-            if (err instanceof Error && err.message === "ElevenLabs key rejected") {
+            if (err instanceof Error && (err.message === "ElevenLabs key rejected" || err.message === "ElevenLabs quota exceeded")) {
               setElevenSttAvailable(false);
               setMicAvailable(sttSupported());
-              setStatus("error", "ElevenLabs key rejected. Browser recognition is available for your next turn, or you may type.");
+              setStatus("error", `${err.message}. Browser recognition is available for your next turn, or you may type.`);
             } else setStatus("error", err instanceof Error ? err.message : "Transcription unavailable. Please try typing.");
           }
         } finally {

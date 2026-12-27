@@ -5,15 +5,22 @@ export const dynamic = "force-dynamic";
 
 const MAX_AUDIO_BYTES = 15 * 1024 * 1024;
 const responseHeaders = { "Cache-Control": "no-store" };
-let keyCheck: { available: boolean; checkedAt: number } | null = null;
+let keyCheck: { available: boolean; reason?: string; checkedAt: number } | null = null;
+
+async function providerErrorCode(res: Response): Promise<string> {
+  const failure: { detail?: { status?: string }; code?: string } = await res.json().catch(() => ({}));
+  const code = failure.detail?.status || failure.code || "unknown";
+  return /^[a-z_]{1,60}$/.test(code) ? code : "unknown";
+}
 
 export async function GET() {
   const key = process.env.ELEVENLABS_API_KEY;
-  if (!key) return NextResponse.json({ available: false }, { headers: responseHeaders });
+  if (!key) return NextResponse.json({ available: false, reason: "not_configured" }, { headers: responseHeaders });
   if (keyCheck && Date.now() - keyCheck.checkedAt < 60_000) {
-    return NextResponse.json({ available: keyCheck.available }, { headers: responseHeaders });
+    return NextResponse.json({ available: keyCheck.available, reason: keyCheck.reason }, { headers: responseHeaders });
   }
   let available = false;
+  let reason: string | undefined;
   try {
     const res = await fetch("https://api.elevenlabs.io/v1/user", {
       headers: { "xi-api-key": key },
@@ -21,9 +28,10 @@ export async function GET() {
     });
     // A restricted key can be denied the user endpoint but still have STT access.
     available = res.ok || res.status === 403;
-  } catch { /* Use browser recognition until provider status can be checked. */ }
-  keyCheck = { available, checkedAt: Date.now() };
-  return NextResponse.json({ available }, { headers: responseHeaders });
+    if (!available) reason = res.status === 401 ? await providerErrorCode(res) : "provider_unavailable";
+  } catch { reason = "provider_unavailable"; }
+  keyCheck = { available, reason, checkedAt: Date.now() };
+  return NextResponse.json({ available, reason }, { headers: responseHeaders });
 }
 
 export async function POST(req: NextRequest) {
@@ -71,12 +79,14 @@ export async function POST(req: NextRequest) {
       signal: AbortSignal.any([req.signal, AbortSignal.timeout(35_000)]),
     });
     if (!res.ok) {
-      const failure: { detail?: { status?: string }; code?: string } = await res.json().catch(() => ({}));
-      const providerCode = (failure.detail?.status || failure.code || "unknown").slice(0, 60);
+      const providerCode = await providerErrorCode(res);
       console.warn(`[STT API] ElevenLabs returned ${res.status}: ${providerCode}`);
       if (res.status === 401) {
-        keyCheck = { available: false, checkedAt: Date.now() };
-        return NextResponse.json({ code: "elevenlabs_auth", providerCode, error: "ElevenLabs rejected the configured key. Use browser recognition or type your submission." }, { status: 503, headers: responseHeaders });
+        const quota = providerCode === "quota_exceeded";
+        keyCheck = { available: false, reason: providerCode, checkedAt: Date.now() };
+        return NextResponse.json({ code: quota ? "elevenlabs_quota" : "elevenlabs_auth", providerCode,
+          error: quota ? "ElevenLabs quota is exhausted. Browser recognition remains available." : "ElevenLabs rejected the configured key. Browser recognition remains available." },
+        { status: 503, headers: responseHeaders });
       }
       return NextResponse.json({ error: "Transcription was unavailable. Please retry or type your submission." }, { status: 502, headers: responseHeaders });
     }

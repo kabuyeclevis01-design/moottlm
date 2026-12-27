@@ -55,6 +55,7 @@ export async function startAudioTurn(keyterms: string[], signal: AbortSignal): P
             signal: AbortSignal.any([signal, AbortSignal.timeout(40_000)]),
           });
           const data: { text?: string; error?: string; code?: string } = await res.json();
+          if (data.code === "elevenlabs_quota") throw new Error("ElevenLabs quota exceeded");
           if (data.code === "elevenlabs_auth") throw new Error("ElevenLabs key rejected");
           if (!res.ok) throw new Error(data.error || "Transcription unavailable");
           return data.text?.trim() || "";
