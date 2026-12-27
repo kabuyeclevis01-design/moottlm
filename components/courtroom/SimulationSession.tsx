@@ -4,7 +4,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useSession, type Speaker, type TranscriptEntry } from "@/lib/store";
-import { hearingBody, proceedingFor, type PartyRole } from "@/lib/moot";
+import { proceedingFor, type PartyRole } from "@/lib/moot";
+import { clerkOpening, CLERK_RISE, CLERK_VERDICT_ANNOUNCEMENT } from "@/lib/llm/clerk";
 import { LAW_SECTORS } from "@/lib/sectors";
 import { DIFFICULTIES } from "@/lib/difficulty";
 import { HEAR_OPPOSING, type CourtPhase, type CounselPhase, type MootProblem, type SessionDifficulty } from "@/lib/llm/judge";
@@ -79,16 +80,6 @@ const scheduledSpeaker = (step: number): BenchSpeaker =>
   step < OPENING_RUN.length
     ? OPENING_RUN[step]
     : REPLY_CYCLE[(step - OPENING_RUN.length) % REPLY_CYCLE.length];
-
-function clerkOpening(problem: MootProblem): string {
-  const title = problem.title.trim().replace(/[.!?]+$/, "");
-  const firstFact = problem.facts.replace(/\s+/g, " ").trim().split(/(?<=[.!?])\s+/)[0];
-  const factWords = firstFact?.split(/\s+/).length ?? 0;
-  const summary = factWords >= 6 && factWords <= 32
-    ? firstFact.replace(/[.!?]+$/, "")
-    : `The key issue is: ${problem.issues[0]?.trim().replace(/[.!?]+$/, "") || "the dispute set out in the brief"}`;
-  return `All rise. The ${hearingBody(problem)} is in session. Before the ${hearingBody(problem)} is ${title}. ${summary}.`;
-}
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -390,7 +381,7 @@ export function SimulationSession({
     const t0 = Date.now();
     const roles = proceedingFor(problem).roles;
     const openingLine = clerkOpening(problem);
-    const closingLine = "All rise.";
+    const closingLine = CLERK_RISE;
 
     // A failed closing remains pending. The user can retry after an outage or rise early.
     const waitForRetry = async (message: string, readingMs = 0) => {
@@ -498,7 +489,7 @@ export function SimulationSession({
       if (closing >= closingPlan.length) break;
 
       if (closing === closingPlan.length - 1 && !verdictAnnounced) {
-        const announcement = `The court has heard both sides' closing submissions. The judge will now deliver the final verdict.`;
+        const announcement = CLERK_VERDICT_ANNOUNCEMENT;
         setCurrentSpeaker(null);
         setSubtitle("");
         setVerdictPause(true);

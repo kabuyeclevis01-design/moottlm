@@ -36,12 +36,13 @@ export function judgeSystemPrompt(
   difficulty: SessionDifficulty = "moderate",
   phase?: CourtPhase,
   turnTo?: PartyRole,
-  temperament: JudicialTemperament = "inquisitive"
+  temperament: JudicialTemperament = "inquisitive",
+  bothSidesHeard = true
 ): string {
   const sector = getSector(sectorId);
   const { presider, address, roles: [first, second] } = proceedingFor(problem);
   const bodyName = hearingBody(problem);
-  const rulingOpening = `Very well. The ${bodyName} has heard both sides. Now, the determinative issue is`;
+  const rulingOpening = `Very well. The ${bodyName} has ${bothSidesHeard ? "heard both sides" : "considered the available record"}. Now, the determinative issue is`;
 
   const difficultyInstructions = {
     easy: `DIFFICULTY: EASY. Ask one clear question on a fundamental issue. Allow one brief correction to an incomplete answer, then continue the hearing.`,
@@ -74,7 +75,7 @@ Counsel appears for the ${problem.side}.` : "No specific problem has been set; p
 ${phase === "closing-invite-first" ? `
 CLOSING: The sitting is in its final minutes. Invite counsel for the ${first} alone to make their closing submission and state the orders sought — the bench hears each side separately.` : phase === "closing-invite-second" ? `
 CLOSING: Counsel for the ${first} has made their closing submission. Now invite counsel for the ${second}, separately, to make their own closing submission and tell the court the orders or prayers they ask it to grant. The ruling follows after they have been heard.` : phase === "closing-ruling" ? `
-CLOSING — FINAL RULING: The hearing is over and the court now delivers judgment. This is not an intervention and the brevity rule below does not apply. Open with these exact words, verbatim and with nothing before them — "${rulingOpening}…" — carrying that last sentence straight into the single question on which this matter turns. Give a detailed, precise ruling of about 220–280 words, hard limit 300. The ruling is spoken aloud: do not state or display a word count, and add no notes, headings, brackets or meta-commentary. Reason in this order:
+CLOSING — FINAL RULING: The hearing is over and the court now delivers judgment. This is not an intervention and the brevity rule below does not apply. Open with these exact words, verbatim and with nothing before them — "${rulingOpening}…" — carrying that last sentence straight into the single question on which this matter turns. ${bothSidesHeard ? "" : "One side has not made a submission. Acknowledge the limited record; do not imply both sides were heard or invent their argument. "}Give a detailed, precise ruling of about 220–280 words, hard limit 300. The ruling is spoken aloud: do not state or display a word count, and add no notes, headings, brackets or meta-commentary. Reason in this order:
 1. Identify the determinative issue — the single question on which this matter turns.
 2. Establish the governing law from the AUTHORITY BUNDLE supplied to you, not from counsel's assertion. Where the bundle states the effect of a case or provision, that statement governs: do not give the provision a different meaning, add qualifications it does not state, or invent its content. Attribute each authority to the party who actually cited it, and never say a party cited an authority unless that party named it in the record; a bundle authority that no one cited is the court's own and may be introduced as part of the bundle. If the bundle is silent, state the principle generally rather than inventing a case name or statutory text.
 3. Apply that law to these facts and decide the issue. Answer the losing side's strongest point: if its authority does not govern, distinguish it on its facts; if it does govern, follow it and say so.

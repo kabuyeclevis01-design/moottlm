@@ -22,25 +22,26 @@ export const dynamic = "force-dynamic";
  * for it, but models paraphrase under pressure, so repair the buffered reply
  * here — the record and the spoken ruling then always match.
  */
-function withRulingOpening(reply: string, bodyName: "court" | "tribunal"): string {
-  const opening = `Very well. The ${bodyName} has heard both sides. Now, the determinative issue is`;
+function withRulingOpening(reply: string, bodyName: "court" | "tribunal", bothSidesHeard = true): string {
+  const recordPhrase = bothSidesHeard ? "heard both sides" : "considered the available record";
+  const opening = `Very well. The ${bodyName} has ${recordPhrase}. Now, the determinative issue is`;
   const text = reply.replace(/\*\*/g, "").trim();
   if (!text) return text;
   if (
-    /^very well[.,]?\s+the (?:court|tribunal) has heard both sides[.,]?\s+now[.,]?\s+the determinative issue\b/i.test(
+    /^very well[.,]?\s+the (?:court|tribunal) has (?:heard both sides|considered the available record)[.,]?\s+now[.,]?\s+the determinative issue\b/i.test(
       text
     )
   ) {
-    return text.replace(/the (?:court|tribunal) has heard both sides/i, `The ${bodyName} has heard both sides`);
+    return text.replace(/the (?:court|tribunal) has (?:heard both sides|considered the available record)/i, `The ${bodyName} has ${recordPhrase}`);
   }
   // Drop whichever fragments of the formula the model did produce, then put
   // the formula back in one piece so no phrase is repeated.
   const rest = text
     .replace(/^very well[.,]?\s*/i, "")
-    .replace(/^the (?:court|tribunal) has heard both sides[.,]?\s*/i, "")
+    .replace(/^the (?:court|tribunal) has (?:heard both sides|considered the available record)[.,]?\s*/i, "")
     .replace(/^now[.,]?\s*/i, "");
   if (/^the determinative (?:issue|question)\b/i.test(rest)) {
-    return `Very well. The ${bodyName} has heard both sides. Now, ${rest
+    return `Very well. The ${bodyName} has ${recordPhrase}. Now, ${rest
       .charAt(0)
       .toLowerCase()}${rest.slice(1)}`;
   }
@@ -159,6 +160,8 @@ export async function POST(req: NextRequest) {
   const otherSideLabel = opposingRole(body.problem);
   const { roles: [first, second] } = proceedingFor(body.problem);
   const bodyName = hearingBody(body.problem);
+  const bothSidesHeard = body.transcript.some((turn) => turn.speaker === "counsel") &&
+    body.transcript.some((turn) => turn.speaker === "opposing");
 
   // The interactive court and the watched moot share an explicit order of
   // address. In student mode, return the decision alongside the spoken text.
@@ -194,7 +197,7 @@ export async function POST(req: NextRequest) {
       : body.phase === "closing-invite-second"
         ? ` (The ${first} has closed. Invite counsel for the ${second} to state the orders they seek. Ask no new questions.)`
         : body.phase === "closing-ruling"
-          ? ` (Deliver the ${bodyName}'s reasoned final decision now. Open with "Very well. The ${bodyName} has heard both sides. Now, the determinative issue is…" Apply the governing authorities to the evidence, address the strongest opposing argument, and make only orders available in this proceeding. End with "And with that, this session is adjourned.")`
+          ? ` (Deliver the ${bodyName}'s reasoned final decision now. Open with "Very well. The ${bodyName} has ${bothSidesHeard ? "heard both sides" : "considered the available record"}. Now, the determinative issue is…" Apply the governing authorities to the available evidence${bothSidesHeard ? ", address the strongest opposing argument" : "; acknowledge that one side was not heard"}, and make only orders available in this proceeding. End with "And with that, this session is adjourned.")`
           : "";
   // Same trick for the order of address in a watched moot.
   const turnHint =
@@ -222,7 +225,7 @@ export async function POST(req: NextRequest) {
   const messages: ChatMessage[] = [
     {
       role: "system",
-      content: judgeSystemPrompt(body.sectorId, body.problem, false, body.difficulty, body.phase, turnTarget?.side, body.temperament) +
+      content: judgeSystemPrompt(body.sectorId, body.problem, false, body.difficulty, body.phase, turnTarget?.side, body.temperament, bothSidesHeard) +
         `\n\nAUTHORITY STATUS IN THIS FORUM:\n${authorities.map((entry) => `- ${entry.ref}: ${authorityWeight(entry, body.problem)}`).join("\n")}\nOnly call a case binding where marked binding; do not upgrade an unclassified source.\n` +
         (sourceQuestionCues.length ? `\nSOURCE-JUDGMENT QUESTION CUES (private bench guidance):\n${sourceQuestionCues.map((question) => `- ${question}`).join("\n")}\nDuring substantive exchanges, draw on these disputed legal or evidentiary questions when they fit the fictional facts. Adapt the wording and procedural posture to this matter; ask only one focused question at a time and follow counsel's last answer. Spread the cues across the hearing rather than repeating one. Do not present these as verbatim questions from the real hearing, reveal the source judgment as inspiration, introduce facts absent from this moot, or force a cue that does not fit. Opening invitations and closing phases take priority over these cues.\n` : "") + context + citedContext + (benchCue ? `\n\n${benchCue}` : "") +
         "\n\nCITATION STYLE: The hearing record controls. Give a verified case's full citation when first mentioning it; after it has been fully cited by anyone, use its party names alone. Never use a report number by itself." +
@@ -289,7 +292,7 @@ export async function POST(req: NextRequest) {
                 send({ type: "authorities", authorities: namedCases });
               }
               const clean = ev.content.replaceAll(HEAR_OPPOSING, "").trim();
-              const reply = ruling ? withRulingEnding(withRulingOpening(clean, bodyName)) : ensureJudgeInvitation(clean, turnTarget);
+              const reply = ruling ? withRulingEnding(withRulingOpening(clean, bodyName, bothSidesHeard)) : ensureJudgeInvitation(clean, turnTarget);
               send({ type: "done", reply, handover: handoverPlan.handover, latencyMs: Date.now() - start });
             }
           }
@@ -324,7 +327,7 @@ export async function POST(req: NextRequest) {
     const grounded = removeUnsupportedAuthoritySentences(result.content, verified);
     const styled = completeCaseReferences(grounded, verified, body.transcript.map((turn) => turn.text)).replaceAll(HEAR_OPPOSING, "").trim();
     const reply = ruling
-      ? withRulingEnding(withRulingOpening(styled || `The court has considered the record. On the evidence supplied, the issue must be decided by applying the governing legal principle to the proved facts. The court gives the order warranted by that finding.`, bodyName))
+      ? withRulingEnding(withRulingOpening(styled || `The court has considered the record. On the evidence supplied, the issue must be decided by applying the governing legal principle to the proved facts. The court gives the order warranted by that finding.`, bodyName, bothSidesHeard))
       : ensureJudgeInvitation(styled || "Counsel, which fact in the record supports that proposition?", turnTarget);
     // The bench's own reasons name cases too — those are part of the bundle
     // the student is meant to argue from, not just the ones retrieval found.
