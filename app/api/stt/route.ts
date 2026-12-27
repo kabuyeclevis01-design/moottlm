@@ -38,9 +38,6 @@ function statusProbeAudio(): File {
 }
 
 export async function GET() {
-  if (process.env.ELEVENLABS_ENABLED !== "true") {
-    return NextResponse.json({ available: false, reason: "disabled" }, { headers: responseHeaders });
-  }
   const key = process.env.ELEVENLABS_API_KEY;
   if (!key) return NextResponse.json({ available: false, reason: "not_configured" }, { headers: responseHeaders });
   if (keyCheck && Date.now() - keyCheck.checkedAt < 60_000) {
@@ -66,9 +63,6 @@ export async function GET() {
 }
 
 export async function POST(req: NextRequest) {
-  if (process.env.ELEVENLABS_ENABLED !== "true") {
-    return NextResponse.json({ error: "ElevenLabs transcription is disabled. Use browser recognition or type your submission." }, { status: 503, headers: responseHeaders });
-  }
   const key = process.env.ELEVENLABS_API_KEY;
   if (!key) return NextResponse.json({ error: "ElevenLabs transcription is not configured" }, { status: 503, headers: responseHeaders });
   if (Number(req.headers.get("content-length")) > MAX_AUDIO_BYTES + 4096) {

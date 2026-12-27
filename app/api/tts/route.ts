@@ -23,7 +23,6 @@ function elevenVoiceId(voice?: string): string | undefined {
 }
 
 async function synthesizeElevenLabs(text: string, voice: string | undefined, signal: AbortSignal): Promise<Response | null> {
-  if (process.env.ELEVENLABS_ENABLED !== "true") return null;
   const key = process.env.ELEVENLABS_API_KEY;
   const voiceId = elevenVoiceId(voice);
   if (!key || !voiceId || !/^[A-Za-z0-9]{20}$/.test(voiceId)) return null;
