@@ -22,13 +22,18 @@ export async function GET() {
   let available = false;
   let reason: string | undefined;
   try {
-    const res = await fetch("https://api.elevenlabs.io/v1/user", {
+    const probe = new FormData();
+    probe.set("model_id", "scribe_v3");
+    const res = await fetch("https://api.elevenlabs.io/v1/speech-to-text", {
+      method: "POST",
       headers: { "xi-api-key": key },
+      body: probe,
       signal: AbortSignal.timeout(4000),
     });
-    // A restricted key can be denied the user endpoint but still have STT access.
-    available = res.ok || res.status === 403;
-    if (!available) reason = res.status === 401 ? await providerErrorCode(res) : "provider_unavailable";
+    // Missing audio should fail validation without using credits. Authentication
+    // and quota errors are reported before any transcription is attempted.
+    available = res.ok || res.status === 400 || res.status === 422;
+    if (!available) reason = await providerErrorCode(res);
   } catch { reason = "provider_unavailable"; }
   keyCheck = { available, reason, checkedAt: Date.now() };
   return NextResponse.json({ available, reason }, { headers: responseHeaders });

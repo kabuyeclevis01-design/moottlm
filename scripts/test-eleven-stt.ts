@@ -20,10 +20,10 @@ async function main() {
   try {
     let called = false;
     globalThis.fetch = async (input, init) => {
-      if (input === "https://api.elevenlabs.io/v1/user") return Response.json({ user_id: "test" });
-      called = true;
       assert.equal(input, "https://api.elevenlabs.io/v1/speech-to-text");
       const form = init?.body as FormData;
+      if (!form.has("file")) return Response.json({ detail: { status: "missing_file" } }, { status: 422 });
+      called = true;
       assert.equal(form.get("model_id"), "scribe_v3");
       assert.equal(form.get("numbers_format"), "digits");
       assert.deepEqual(form.getAll("keyterms"), ["Foss v Harbottle"]);
