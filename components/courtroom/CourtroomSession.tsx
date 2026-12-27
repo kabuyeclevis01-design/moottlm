@@ -7,6 +7,7 @@ import { BriefPanel, InsightsPanel, RecordPanel } from "@/components/insights/In
 import { MobileSessionNav, type MobileSessionTab } from "./MobileSessionNav";
 import { useSession } from "@/lib/store";
 import { createRecognizer, sttSupported } from "@/lib/voice/stt";
+import { audioCaptureSupported, startAudioTurn, type AudioTurnRecorder } from "@/lib/voice/eleven-stt";
 import { HEAR_OPPOSING } from "@/lib/llm/judge";
 import { detectCaseMentions } from "@/lib/kb/case-mentions";
 import { CaseConfirmBar } from "./CaseConfirmBar";
@@ -17,8 +18,9 @@ import { speakAloud, unlockAudio, abortAllSpeech } from "@/lib/voice/tts";
 import { RESPONDENT_VOICE } from "@/lib/voice/respondent";
 import { opposingRole, proceedingFor } from "@/lib/moot";
 import { opposingFallback } from "@/lib/llm/opposing-fallback";
+import { opposingOpening } from "@/lib/llm/opposing-opening";
 import { clerkOpening, CLERK_RISE, CLERK_VERDICT_ANNOUNCEMENT } from "@/lib/llm/clerk";
-import { deadlineVerdict, STUDENT_CLOSING_AT_MS, STUDENT_CLOSING_WAIT_MS, STUDENT_SITTING_MS, STUDENT_VERDICT_GUARD_MS } from "@/lib/llm/student-hearing";
+import { deadlineVerdict, STUDENT_CLOSING_AT_MS, STUDENT_SITTING_MS } from "@/lib/llm/student-hearing";
 
 import type { SessionDifficulty } from "@/lib/llm/judge";
 
@@ -40,12 +42,13 @@ export function CourtroomSession({
 }) {
   const judgeRef = useRef<JudgeAvatarHandle>(null);
   const recRef = useRef<ReturnType<typeof createRecognizer>>(null);
+  const audioStartRef = useRef<Promise<AudioTurnRecorder> | null>(null);
+  const audioControllerRef = useRef<AbortController | null>(null);
   const busyRef = useRef(false);
   const abortControllerRef = useRef<AbortController | null>(null);
   const phaseRef = useRef<HearingPhase>("ready");
   const startedAtMsRef = useRef(0);
-  const closingAskedAtRef = useRef(0);
-  const closingMissedRef = useRef(false);
+  const closingDueRef = useRef(false);
   const verdictRecordedRef = useRef(false);
 
   const {
@@ -80,6 +83,7 @@ export function CourtroomSession({
   /** Current spoken text for the reading guide. */
   const [streamingReply, setStreamingReply] = useState("");
   const [micAvailable, setMicAvailable] = useState(true);
+  const [elevenSttAvailable, setElevenSttAvailable] = useState(false);
   // Frost is the bench across both courtrooms; godfrey belongs to the clerk.
   const [judgeVoice] = useState("frost");
   const proceeding = proceedingFor(problem);
@@ -100,8 +104,20 @@ export function CourtroomSession({
     return () => window.clearTimeout(id);
   }, []);
 
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/stt").then((res) => res.json()).then((data: { available?: boolean }) => {
+      if (cancelled) return;
+      const available = Boolean(data.available && audioCaptureSupported());
+      setElevenSttAvailable(available);
+      setMicAvailable(sttSupported() || available);
+    }).catch(() => { /* Browser recognition or typing remains available. */ });
+    return () => { cancelled = true; };
+  }, []);
+
   useEffect(() => () => {
     abortControllerRef.current?.abort();
+    audioControllerRef.current?.abort();
     abortAllSpeech();
   }, []);
 
@@ -254,10 +270,31 @@ export function CourtroomSession({
 
   const startListening = useCallback((silent: boolean | React.SyntheticEvent = false) => {
     const isSilent = silent === true;
-    if (!canAddress || busyRef.current || recRef.current) return;
+    if (!canAddress || busyRef.current || recRef.current || audioStartRef.current) return;
     // Mobile browsers require audio to be unlocked by a direct user gesture;
     // waiting until the judge replies is too late for autoplay permission.
     unlockAudio();
+    if (elevenSttAvailable) {
+      const controller = new AbortController();
+      audioControllerRef.current = controller;
+      const session = useSession.getState();
+      const keyterms = [session.problem?.reference?.title,
+        ...session.citedCases.map((entry) => entry.caseName),
+        ...session.authorities.filter((entry) => entry.source === "case").map((entry) => entry.title)]
+        .filter((term): term is string => Boolean(term && term.trim()))
+        .slice(0, 12);
+      const started = startAudioTurn(keyterms, controller.signal);
+      audioStartRef.current = started;
+      started.catch((err) => {
+        if (audioStartRef.current !== started) return;
+        audioStartRef.current = null;
+        if (controller.signal.aborted) return;
+        setStatus("error", err instanceof Error ? `Microphone unavailable: ${err.message}` : "Microphone unavailable. Type your submission below.");
+        setPreferTyping(true);
+      });
+      if (!isSilent) setStatus("listening", "Recording your submission…");
+      return;
+    }
     const rec = createRecognizer({
       onInterim: (text) => {
         setInterim(text);
@@ -284,10 +321,32 @@ export function CourtroomSession({
     recRef.current = rec;
     if (!isSilent) setStatus("listening", "The court is listening…");
     try { rec.start(); } catch { }
-  }, [canAddress, setStatus, setInterim]);
+  }, [canAddress, elevenSttAvailable, setStatus, setInterim]);
 
   const stopListening = useCallback((cancel: boolean | React.SyntheticEvent = false) => {
     const isCancel = cancel === true;
+    const audioStart = audioStartRef.current;
+    if (audioStart) {
+      audioStartRef.current = null;
+      const controller = audioControllerRef.current;
+      if (isCancel) controller?.abort();
+      else setStatus("thinking", "Transcribing your submission…");
+      void (async () => {
+        try {
+          const recorder = await audioStart;
+          if (isCancel || controller?.signal.aborted) { recorder.abort(); return; }
+          const text = await recorder.stop();
+          if (controller?.signal.aborted) return;
+          if (text) handleUtteranceRef.current?.(text);
+          else setStatus("idle", "No speech was detected. Please try again.");
+        } catch (err) {
+          if (!controller?.signal.aborted) setStatus("error", err instanceof Error ? err.message : "Transcription unavailable. Please try typing.");
+        } finally {
+          if (audioControllerRef.current === controller) audioControllerRef.current = null;
+        }
+      })();
+      return;
+    }
     const rec = recRef.current;
     if (!rec) return;
     if (!busyRef.current && !isCancel) setStatus("thinking", "The bench considers…");
@@ -397,6 +456,7 @@ export function CourtroomSession({
       await pause(Math.max(0, SUBMISSION_GAP_MS - (Date.now() - started)));
     } catch {
       text = opposingFallback(currentProblem, opening);
+      if (opening) text = opposingOpening(currentProblem, role, text);
       if (closing) text += ` I pray that the ${currentProblem.proceeding?.includes("appeal") ? "appeal be dismissed" : "relief sought by the other side be refused"}.`;
     }
     if (controller.signal.aborted || (closing ? phaseRef.current !== "closing-opponent" : phaseRef.current !== "hearing")) {
@@ -412,9 +472,9 @@ export function CourtroomSession({
     return !controller.signal.aborted && (closing ? phaseRef.current === "closing-opponent" : phaseRef.current === "hearing");
   }, [sectorId, difficulty, sessionId, addAuthorities, addEntry, setOpposingPending, setStatus]);
 
-  const finishHearing = useCallback(async (forced = false) => {
+  const finishHearing = useCallback(async () => {
     const currentProblem = useSession.getState().problem;
-    if (!currentProblem || verdictRecordedRef.current || phaseRef.current === "finished" || (phaseRef.current === "ruling" && !forced)) return;
+    if (!currentProblem || verdictRecordedRef.current || phaseRef.current === "finished" || phaseRef.current === "ruling") return;
     abortControllerRef.current?.abort();
     abortAllSpeech();
     judgeRef.current?.stop();
@@ -426,38 +486,30 @@ export function CourtroomSession({
     changePhase("ruling");
     setInterim("");
     setStatus("thinking", "The bench prepares its verdict…");
-    if (!forced) {
-      await pause(7000);
-      if (controller.signal.aborted) return;
-      await speakClerk(closingMissedRef.current
-        ? "The court has heard the available submissions. The judge will now deliver the final verdict."
-        : CLERK_VERDICT_ANNOUNCEMENT, controller);
-    } else {
-      await speakClerk("The judge will now deliver the verdict.", controller);
-    }
+    await pause(7000);
+    if (controller.signal.aborted) return;
+    await speakClerk(CLERK_VERDICT_ANNOUNCEMENT, controller);
     if (controller.signal.aborted) return;
     let ruling = deadlineVerdict(currentProblem);
-    if (!forced && Date.now() - startedAtMsRef.current < STUDENT_VERDICT_GUARD_MS - 10_000) {
-      try {
-        const res = await fetch("/api/judge", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "application/json" },
-          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
-          body: JSON.stringify({
-            sectorId, difficulty, scope: sessionId,
-            citedCases: useSession.getState().citedCases,
-            problem: currentProblem,
-            transcript: useSession.getState().transcript,
-            phase: "closing-ruling",
-          }),
-        });
-        if (res.ok) {
-          const data = await res.json();
-          if (typeof data.reply === "string" && data.reply.trim()) ruling = data.reply.trim();
-          if (Array.isArray(data.authorities)) addAuthorities(data.authorities);
-        }
-      } catch { /* The time-limited decision uses the record-based fallback. */ }
-    }
+    try {
+      const res = await fetch("/api/judge", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Accept: "application/json" },
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20_000)]),
+        body: JSON.stringify({
+          sectorId, difficulty, scope: sessionId,
+          citedCases: useSession.getState().citedCases,
+          problem: currentProblem,
+          transcript: useSession.getState().transcript,
+          phase: "closing-ruling",
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        if (typeof data.reply === "string" && data.reply.trim()) ruling = data.reply.trim();
+        if (Array.isArray(data.authorities)) addAuthorities(data.authorities);
+      }
+    } catch { /* A provider outage uses the record-based fallback. */ }
     if (controller.signal.aborted) return;
     verdictRecordedRef.current = true;
     addEntry({ speaker: "judge", text: ruling, at: Date.now() });
@@ -494,15 +546,8 @@ export function CourtroomSession({
 
   const beginClosing = useCallback(async () => {
     const currentProblem = useSession.getState().problem;
-    if (!currentProblem || phaseRef.current !== "hearing") return;
-    abortControllerRef.current?.abort();
-    abortAllSpeech();
-    judgeRef.current?.stop();
-    setOpposingPending(false);
-    try { recRef.current?.abort(); } catch { /* The recording is complete. */ }
-    recRef.current = null;
-    setInterim("");
-    busyRef.current = false;
+    if (!currentProblem || phaseRef.current !== "hearing" || busyRef.current) return;
+    busyRef.current = true;
     const studentFirst = currentProblem.side === proceedingFor(currentProblem).roles[0];
     if (!studentFirst) {
       const controller = new AbortController();
@@ -517,10 +562,10 @@ export function CourtroomSession({
     changePhase("closing-user");
     await inviteClosing(controller, currentProblem.side);
     if (!controller.signal.aborted) {
-      closingAskedAtRef.current = Date.now();
+      busyRef.current = false;
       setStatus("idle", "Your closing submission is due");
     }
-  }, [changePhase, inviteClosing, fetchOpposing, setOpposingPending, setStatus]);
+  }, [changePhase, inviteClosing, fetchOpposing, setStatus]);
 
   const beginCourt = useCallback(async () => {
     const currentProblem = useSession.getState().problem;
@@ -542,8 +587,11 @@ export function CourtroomSession({
       if (isCurrent(controller, "hearing")) await judgeTurn(currentProblem.side, true, controller);
     }
     busyRef.current = false;
-    if (isCurrent(controller, "hearing")) setStatus("idle", "Your submission is due");
-  }, [changePhase, speakClerk, judgeTurn, fetchOpposing, setStatus]);
+    if (isCurrent(controller, "hearing")) {
+      if (closingDueRef.current) await beginClosing();
+      else setStatus("idle", "Your submission is due");
+    }
+  }, [changePhase, speakClerk, judgeTurn, fetchOpposing, beginClosing, setStatus]);
 
   const handleUtterance = useCallback(async (text: string) => {
     if (!(["hearing", "closing-user"] as HearingPhase[]).includes(phaseRef.current) || busyRef.current || !text.trim()) return;
@@ -573,8 +621,11 @@ export function CourtroomSession({
       if (await fetchOpposing(controller)) await judgeTurn(useSession.getState().problem?.side ?? "appellant", false, controller);
     }
     busyRef.current = false;
-    if (isCurrent(controller, "hearing")) setStatus("idle", "Your submission is due");
-  }, [addEntry, setMention, setStatus, closeOpponent, finishHearing, judgeTurn, fetchOpposing, otherRole]);
+    if (isCurrent(controller, "hearing")) {
+      if (closingDueRef.current) await beginClosing();
+      else setStatus("idle", "Your submission is due");
+    }
+  }, [addEntry, setMention, setStatus, closeOpponent, finishHearing, judgeTurn, fetchOpposing, beginClosing, otherRole]);
   useEffect(() => { handleUtteranceRef.current = handleUtterance; }, [handleUtterance]);
 
   useEffect(() => {
@@ -582,28 +633,12 @@ export function CourtroomSession({
     const checkClock = () => {
       const age = Date.now() - startedAtMsRef.current;
       setElapsed(Math.min(age, STUDENT_SITTING_MS));
-      if (age >= STUDENT_VERDICT_GUARD_MS && !verdictRecordedRef.current) {
-        void finishHearing(true);
-      } else if (age >= STUDENT_SITTING_MS && phaseRef.current !== "finished") {
-        abortControllerRef.current?.abort();
-        abortAllSpeech();
-        judgeRef.current?.stop();
-        changePhase("finished");
-        setStatus("idle", "The session has adjourned. Review your record.");
-      } else if (phaseRef.current === "closing-user" && closingAskedAtRef.current &&
-        Date.now() - closingAskedAtRef.current >= STUDENT_CLOSING_WAIT_MS) {
-        closingMissedRef.current = true;
-        const currentProblem = useSession.getState().problem;
-        if (currentProblem?.side === proceedingFor(currentProblem).roles[0]) void closeOpponent();
-        else void finishHearing();
-      } else if (age >= STUDENT_CLOSING_AT_MS && phaseRef.current === "hearing") {
-        void beginClosing();
-      }
+      if (age >= STUDENT_CLOSING_AT_MS) closingDueRef.current = true;
     };
     checkClock();
     const timer = window.setInterval(checkClock, 500);
     return () => window.clearInterval(timer);
-  }, [hearingPhase, beginClosing, closeOpponent, finishHearing, changePhase, setStatus]);
+  }, [hearingPhase]);
 
   // Spacebar push-to-talk, mirroring the hold-to-speak button.
   useEffect(() => {
@@ -671,7 +706,7 @@ export function CourtroomSession({
         </div>
         <div className="flex shrink-0 items-center gap-2 sm:gap-3">
           {hearingPhase !== "ready" && (
-            <span className="rounded border border-amber-800/60 px-2 py-1 text-xs tabular-nums text-amber-300" aria-label="Time remaining">
+            <span className="rounded border border-amber-800/60 px-2 py-1 text-xs tabular-nums text-amber-300" aria-label="Fifteen minute court guide" title="Guide only: the hearing continues until the verdict is complete">
               {String(Math.floor(Math.max(0, STUDENT_SITTING_MS - elapsed) / 60_000)).padStart(2, "0")}:{String(Math.floor((Math.max(0, STUDENT_SITTING_MS - elapsed) % 60_000) / 1000)).padStart(2, "0")}
             </span>
           )}
@@ -740,11 +775,6 @@ export function CourtroomSession({
 
           {/* Controls */}
           <div className="absolute inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] flex flex-col items-center gap-2 px-4 sm:bottom-4 sm:px-6">
-            {problem && hearingPhase === "hearing" && !transcript.some((entry) => entry.speaker === "counsel") && (
-              <p className="max-w-xs text-center text-xs leading-relaxed text-stone-500 sm:max-w-none">
-                Open for the {problem.side} with “{proceeding.address}…”
-              </p>
-            )}
             {hearingPhase === "ready" ? (
               <button
                 onClick={() => void beginCourt()}

@@ -4,9 +4,9 @@ import {
   deadlineVerdict,
   STUDENT_CLOSING_AT_MS,
   STUDENT_SITTING_MS,
-  STUDENT_VERDICT_GUARD_MS,
 } from "../lib/llm/student-hearing";
 import type { MootProblem } from "../lib/moot";
+import { opposingOpening } from "../lib/llm/opposing-opening";
 
 const base: MootProblem = {
   title: "A v B",
@@ -17,9 +17,14 @@ const base: MootProblem = {
 };
 
 assert.equal(STUDENT_SITTING_MS, 15 * 60_000);
-assert.ok(STUDENT_CLOSING_AT_MS < STUDENT_VERDICT_GUARD_MS);
-assert.ok(STUDENT_VERDICT_GUARD_MS < STUDENT_SITTING_MS);
+assert.ok(STUDENT_CLOSING_AT_MS < STUDENT_SITTING_MS);
 assert.match(clerkOpening(base), /All rise.*A v B.*disputed delivery/);
+const opponent = opposingOpening(base, "defendant", "May it please this Honourable Court. I appear for the defendant. The evidence does not establish payment.");
+assert.match(opponent, /^May it please this Honourable Court\. I am Counsel Grace Nankya, appearing for the defendant\./);
+assert.match(opponent, /The matter before the court is A v B\./);
+assert.match(opponent, /A disputed delivery was made on Monday/);
+assert.match(opponent, /The evidence does not establish payment\.$/);
+assert.equal((opponent.match(/May it please this Honourable Court/g) ?? []).length, 1);
 
 for (const [proceeding, expected] of [
   ["high-court-civil", "claim is dismissed"],

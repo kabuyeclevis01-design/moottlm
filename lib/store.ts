@@ -4,8 +4,8 @@ import type { MootProblem, SessionDifficulty } from "@/lib/llm/judge";
 
 /**
  * "counsel" is the student. "opposing" is the AI advocate for the other
- * party, who speaks only when the bench turns to them, and only in writing —
- * their submissions appear on screen so counsel can read and rebut them.
+ * party, who speaks when the bench turns to them. Their submissions also
+ * appear on screen so counsel can read and rebut them.
  */
 export type Speaker = "counsel" | "judge" | "opposing";
 

@@ -7,6 +7,7 @@ import { advocacyBundle, CASE_SUBMISSION_RULE, sourceCaseAdvocacyRule, submitWit
 import { authorityLedger } from "@/lib/kb/authority-ledger";
 import { authorityWeight } from "@/lib/kb/precedent";
 import { ensureClosingPrayer } from "@/lib/llm/closing-prayer";
+import { opposingOpening } from "@/lib/llm/opposing-opening";
 import type { Speaker } from "@/lib/store";
 
 export const runtime = "nodejs";
@@ -67,7 +68,7 @@ export async function POST(req: NextRequest) {
     })
     .join("\n");
   const exchangeCue = lastCounsel && !closing
-    ? `\n\nCOUNSEL'S LIVE POINT: ${lastCounsel.text.slice(0, 900)}\n${opening ? "After identifying your party and the order sought, " : "In your next submission, "}identify one concrete proposition counsel has just advanced and answer it through the bench.${opponentCase ? ` Counsel relies on ${opponentCase.ref}. If the hearing has already fully cited it, address it by party names only; otherwise give its full name and citation. Use only its verified holding.` : " If you address counsel's case, use party names alone after its full citation is on the record."} Say what you accept or contest, then apply a verified case or provision to the disputed fact. Do not offer a standalone speech or a generic statement of disagreement.`
+    ? `\n\nCOUNSEL'S LIVE POINT: ${lastCounsel.text.slice(0, 900)}\nIdentify one concrete proposition counsel has just advanced and answer it through the bench.${opponentCase ? ` Counsel relies on ${opponentCase.ref}. If the hearing has already fully cited it, address it by party names only; otherwise give its full name and citation. Use only its verified holding.` : " If you address counsel's case, use party names alone after its full citation is on the record."} Say what you accept or contest, then apply a verified case or provision to the disputed fact. Do not offer a standalone speech or a generic statement of disagreement.`
     : "";
 
   const ledger = authorityLedger({
@@ -92,7 +93,7 @@ export async function POST(req: NextRequest) {
       role: "user",
       content: `${record}\n\nBENCH: ${closing
         ? `Make your final submission for the ${side}. Answer the strongest point made by the other side, then expressly pray for the order you seek in this ${proceedingFor(body.problem).stage.toLowerCase()}. Do not raise a new issue.`
-        : `Let me hear from counsel for the ${side}.${opening ? ` Open with "${proceedingFor(body.problem).address}." State your party’s position and the relief or finding sought before making your first argument.` : ""}${exchangeCue}`}`,
+        : `Let me hear from counsel for the ${side}.${opening ? " A formal introduction and concise case background will be placed before your words. Begin with your legal submission and the order you seek; do not repeat the introduction or facts." : ""}${exchangeCue}`}`,
     },
   ];
 
@@ -108,7 +109,9 @@ export async function POST(req: NextRequest) {
     }, closing ? "closing-prayers" : opening ? "opening" : undefined, body.transcript.at(-1)?.speaker === "judge", body.transcript.map((turn) => turn.text));
     return NextResponse.json({
       ...result,
-      submission: closing ? ensureClosingPrayer(result.submission, body.problem, side) : result.submission,
+      submission: closing
+        ? ensureClosingPrayer(result.submission, body.problem, side)
+        : opening && body.problem ? opposingOpening(body.problem, side, result.submission) : result.submission,
       side,
       latencyMs: Date.now() - start,
     });

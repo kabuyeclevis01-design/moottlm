@@ -2,10 +2,8 @@ import { hearingBody, type MootProblem } from "@/lib/moot";
 
 export const STUDENT_SITTING_MS = 15 * 60_000;
 export const STUDENT_CLOSING_AT_MS = 12 * 60_000;
-export const STUDENT_CLOSING_WAIT_MS = 45_000;
-export const STUDENT_VERDICT_GUARD_MS = 14 * 60_000;
 
-/** A limited-record order for the deadline if the bench cannot finish in time. */
+/** A limited-record order if the provider cannot deliver a ruling. */
 export function deadlineVerdict(problem: MootProblem): string {
   const body = hearingBody(problem);
   const proceeding = problem.proceeding;

@@ -282,7 +282,7 @@ export async function submitWithAuthorities(
     ? removeUnsupportedAuthoritySentences(completed, bundle)
     : completed) || "The opponent has not established that proposition on the record. I ask the court to test the disputed element against the evidence supplied in the brief.";
   cited = casesCited(finalContent, bundle);
-  const acknowledge = invitedByBench && Math.random() < 0.7;
+  const acknowledge = phase !== "opening" && invitedByBench && Math.random() < 0.7;
   const text = finalContent.trim().replace(/^(?:much obliged,?\s+my lord\b[\s.,:;!—–-]*)+/i, "");
   // Models sometimes echo the opening from the transcript despite the turn instruction.
   const argument = phase === "opening" && !acknowledge ? text : text.replace(
