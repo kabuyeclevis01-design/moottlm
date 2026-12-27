@@ -71,10 +71,12 @@ export async function POST(req: NextRequest) {
       signal: AbortSignal.any([req.signal, AbortSignal.timeout(35_000)]),
     });
     if (!res.ok) {
-      console.warn(`[STT API] ElevenLabs returned ${res.status}`);
+      const failure: { detail?: { status?: string }; code?: string } = await res.json().catch(() => ({}));
+      const providerCode = (failure.detail?.status || failure.code || "unknown").slice(0, 60);
+      console.warn(`[STT API] ElevenLabs returned ${res.status}: ${providerCode}`);
       if (res.status === 401) {
         keyCheck = { available: false, checkedAt: Date.now() };
-        return NextResponse.json({ code: "elevenlabs_auth", error: "ElevenLabs rejected the configured key. Use browser recognition or type your submission." }, { status: 503, headers: responseHeaders });
+        return NextResponse.json({ code: "elevenlabs_auth", providerCode, error: "ElevenLabs rejected the configured key. Use browser recognition or type your submission." }, { status: 503, headers: responseHeaders });
       }
       return NextResponse.json({ error: "Transcription was unavailable. Please retry or type your submission." }, { status: 502, headers: responseHeaders });
     }
